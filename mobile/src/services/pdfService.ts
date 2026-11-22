@@ -2,21 +2,37 @@ import { Platform } from "react-native";
 import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
 
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  query,
+  where,
+} from "firebase/firestore";
+
+import { auth, db } from "../firebase/firebase";
+
 // =====================================================
 // TIPOS
 // =====================================================
 
 export type AnalisisPDF = {
+  analisisId?: string;
   nombre?: string;
+  nombreAnalisis?: string;
   tipo?: string;
   cantidad?: number | string;
   precio?: number | string;
+  precioUnitario?: number | string;
+  subtotal?: number | string;
 };
 
 export type DatosVentaPDF = {
   codigo?: string;
   fecha?: string;
 
+  laboratorioId?: string;
   laboratorio?: string;
   laboratorioLogo?: string;
   laboratorioDireccion?: string;
@@ -24,7 +40,9 @@ export type DatosVentaPDF = {
   laboratorioCorreo?: string;
 
   paciente?: string;
+  pacienteId?: string;
   ci?: string;
+  telefono?: string;
   edad?: string;
   sexo?: string;
   correo?: string;
@@ -56,413 +74,901 @@ export type DatosAnalisisPDF = {
   analisis?: AnalisisPDF[];
 };
 
+type Laboratorio = {
+  nombre: string;
+  direccion: string;
+  telefono: string;
+  correo: string;
+  logo: string;
+};
+
 // =====================================================
 // UTILIDADES
 // =====================================================
 
-function texto(valor: unknown): string {
-  return String(valor ?? "").trim();
-}
+const txt = (valor: unknown): string => {
+  if (valor === null || valor === undefined) {
+    return "";
+  }
 
-function escapar(valor: unknown): string {
-  return texto(valor)
+  return String(valor).trim();
+};
+
+const valor = (...valores: unknown[]): string => {
+  return valores.map(txt).find(Boolean) || "";
+};
+
+const htmlSeguro = (contenido: unknown): string => {
+  return txt(contenido)
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
+};
+
+const mostrar = (contenido: unknown): string => {
+  return htmlSeguro(txt(contenido) || "No registrado");
+};
+
+const num = (contenido: unknown): number => {
+  const resultado = Number(contenido);
+
+  return Number.isFinite(resultado)
+    ? resultado
+    : 0;
+};
+
+const bs = (contenido: unknown): string => {
+  return num(contenido).toLocaleString("es-BO", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+};
+
+// =====================================================
+// DATOS INSTITUCIONALES
+// =====================================================
+
+async function datosInstitucionales(
+  datos: DatosVentaPDF
+): Promise<{
+  laboratorio: Laboratorio;
+  laboratorioId: string;
+}> {
+  const inicial: Laboratorio = {
+    nombre: valor(
+      datos.laboratorio,
+      "Laboratorio Clínico"
+    ),
+
+    direccion: txt(datos.laboratorioDireccion),
+    telefono: txt(datos.laboratorioTelefono),
+    correo: txt(datos.laboratorioCorreo),
+    logo: txt(datos.laboratorioLogo),
+  };
+
+  let laboratorioId = txt(datos.laboratorioId);
+
+  try {
+    if (!laboratorioId && auth.currentUser) {
+      const usuario = await getDoc(
+        doc(
+          db,
+          "usuarios",
+          auth.currentUser.uid
+        )
+      );
+
+      if (usuario.exists()) {
+        laboratorioId = txt(
+          usuario.data().laboratorioId
+        );
+      }
+    }
+
+    if (!laboratorioId) {
+      return {
+        laboratorio: inicial,
+        laboratorioId,
+      };
+    }
+
+    const snapshot = await getDoc(
+      doc(
+        db,
+        "laboratorios",
+        laboratorioId
+      )
+    );
+
+    if (!snapshot.exists()) {
+      return {
+        laboratorio: inicial,
+        laboratorioId,
+      };
+    }
+
+    const laboratorio = snapshot.data();
+
+    return {
+      laboratorioId,
+
+      laboratorio: {
+        nombre: valor(
+          laboratorio.nombreVisible,
+          laboratorio.nombre,
+          inicial.nombre
+        ),
+
+        direccion: valor(
+          laboratorio.direccion,
+          laboratorio.ciudad,
+          inicial.direccion
+        ),
+
+        telefono: valor(
+          laboratorio.telefono,
+          laboratorio.celular,
+          inicial.telefono
+        ),
+
+        correo: valor(
+          laboratorio.email,
+          laboratorio.correo,
+          laboratorio.correoElectronico,
+          inicial.correo
+        ),
+
+        logo: valor(
+          laboratorio.logoUrl,
+          laboratorio.imagenURL,
+          laboratorio.logo,
+          inicial.logo
+        ),
+      },
+    };
+  } catch (error) {
+    console.warn(
+      "Datos del laboratorio no disponibles:",
+      error
+    );
+
+    return {
+      laboratorio: inicial,
+      laboratorioId,
+    };
+  }
 }
 
-function mostrar(valor: unknown): string {
-  return escapar(texto(valor) || "-");
-}
+// =====================================================
+// TELÉFONO DEL PACIENTE
+// =====================================================
 
-function dinero(valor: unknown): string {
-  const numero = Number(valor ?? 0);
-
-  if (!Number.isFinite(numero)) {
-    return "0,00";
+async function telefonoPaciente(
+  datos: DatosVentaPDF,
+  laboratorioId: string
+): Promise<string> {
+  if (txt(datos.telefono)) {
+    return txt(datos.telefono);
   }
 
-  return numero.toFixed(2).replace(".", ",");
-}
-
-function cantidad(valor: unknown): number {
-  const numero = Number(valor ?? 1);
-
-  return Number.isFinite(numero) && numero > 0
-    ? numero
-    : 1;
-}
-
-function crearLogo(logo?: string): string {
-  const imagen = texto(logo);
-
-  if (
-    !/^https:\/\//i.test(imagen) &&
-    !/^data:image\/(png|jpeg|jpg|webp);base64,/i.test(imagen)
-  ) {
+  if (!laboratorioId) {
     return "";
   }
 
-  return `
-    <div class="logo">
-      <img src="${escapar(imagen)}" />
-    </div>
-  `;
+  try {
+    if (datos.pacienteId) {
+      const snapshot = await getDoc(
+        doc(
+          db,
+          "pacientes",
+          datos.pacienteId
+        )
+      );
+
+      if (
+        snapshot.exists() &&
+        txt(snapshot.data().laboratorioId) ===
+          laboratorioId
+      ) {
+        return txt(
+          snapshot.data().telefono
+        );
+      }
+    }
+
+    if (!txt(datos.ci)) {
+      return "";
+    }
+
+    const consulta = query(
+      collection(db, "pacientes"),
+
+      where(
+        "laboratorioId",
+        "==",
+        laboratorioId
+      ),
+
+      where(
+        "ci",
+        "==",
+        txt(datos.ci)
+      )
+    );
+
+    const resultado = await getDocs(consulta);
+
+    if (resultado.empty) {
+      return "";
+    }
+
+    return txt(
+      resultado.docs[0].data().telefono
+    );
+  } catch (error) {
+    console.warn(
+      "Teléfono de paciente no disponible:",
+      error
+    );
+
+    return "";
+  }
 }
 
 // =====================================================
-// ESTILOS DEL DOCUMENTO
+// CONSTRUIR HTML DEL COMPROBANTE
 // =====================================================
 
-const estilos = `
-
-@page {
-  size: A4;
-  margin: 12mm 13mm 14mm 13mm;
-}
-
-* {
-  box-sizing: border-box;
-}
-
-html,
-body {
-  margin: 0;
-  padding: 0;
-}
-
-body {
-  background: white;
-  color: #334155;
-  font-family: Arial, Helvetica, sans-serif;
-  font-size: 10px;
-  line-height: 1.45;
-
-  -webkit-print-color-adjust: exact;
-  print-color-adjust: exact;
-}
-
-/* BARRA SUPERIOR */
-
-.barra-superior {
-  height: 10px;
-  background: #2563eb;
-  margin-bottom: 22px;
-}
-
-/* ENCABEZADO */
-
-.encabezado {
-  background: #f5f7fa;
-  border: 1px solid #dbe4ef;
-
-  min-height: 115px;
-
-  padding: 15px 25px;
-
-  display: flex;
-  align-items: flex-start;
-}
-
-.logo {
-  width: 95px;
-  height: 95px;
-
-  margin-right: 25px;
-
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.logo img {
-  max-width: 95px;
-  max-height: 95px;
-  object-fit: contain;
-}
-
-.datos-laboratorio {
-  flex: 1;
-}
-
-.nombre-laboratorio {
-  color: #2563eb;
-  font-size: 18px;
-  font-weight: bold;
-  margin-bottom: 7px;
-}
-
-.detalle-laboratorio {
-  font-size: 10px;
-  color: #475569;
-  line-height: 1.4;
-}
-
-/* TÍTULO */
-
-.titulo-principal {
-  margin-top: 12px;
-  margin-bottom: 18px;
-
-  background: #2563eb;
-  color: white;
-
-  border-radius: 7px;
-
-  padding: 14px;
-
-  text-align: center;
-
-  font-size: 15px;
-  font-weight: bold;
-}
-
-/* TABLAS DE DATOS */
-
-.tabla-datos {
-  width: 100%;
-  border-collapse: collapse;
-  table-layout: fixed;
-}
-
-.tabla-datos td {
-  border: 1px solid #dce5f0;
-  padding: 10px 12px;
-  font-size: 10px;
-  overflow-wrap: anywhere;
-}
-
-.tabla-datos .etiqueta {
-  background: #eef1f7;
-  color: #263445;
-  font-weight: bold;
-}
-
-.tabla-datos .valor {
-  background: white;
-}
-
-/* TÍTULOS DE SECCIÓN */
-
-.titulo-seccion {
-  background: #eaf2f8;
-
-  border-left: 9px solid #2563eb;
-
-  color: #2563eb;
-
-  font-size: 12px;
-  font-weight: bold;
-
-  padding: 11px 15px;
-
-  margin-top: 22px;
-  margin-bottom: 14px;
-
-  border-radius: 0 6px 6px 0;
-}
-
-/* TABLA DE ANÁLISIS */
-
-.tabla-analisis {
-  width: 100%;
-  border-collapse: collapse;
-  table-layout: fixed;
-}
-
-.tabla-analisis th {
-  background: #2563eb;
-  color: white;
-
-  text-align: left;
-
-  padding: 12px 9px;
-
-  font-size: 9px;
-
-  border: 1px solid #dce5f0;
-}
-
-.tabla-analisis td {
-  padding: 11px 9px;
-
-  border: 1px solid #dce5f0;
-
-  font-size: 10px;
-  overflow-wrap: anywhere;
-}
-
-.tabla-analisis tbody tr:nth-child(odd) {
-  background: #f4f7fb;
-}
-
-.centro {
-  text-align: center;
-}
-
-.derecha {
-  text-align: right;
-}
-
-/* TOTAL */
-
-.total-contenedor {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 35px;
-}
-
-.total {
-  background: #eaf2f8;
-
-  color: #2563eb;
-
-  font-size: 17px;
-  font-weight: bold;
-
-  padding: 18px 24px;
-
-  border-radius: 8px;
-
-  min-width: 230px;
-
-  text-align: right;
-}
-
-/* AGRADECIMIENTO */
-
-.agradecimiento {
-  margin-top: 35px;
-
-  text-align: center;
-
-  color: #64748b;
-
-  font-size: 11px;
-}
-
-/* PIE */
-
-.pie {
-  border-top: 1px solid #dce5f0;
-
-  margin-top: 100px;
-
-  padding-top: 12px;
-
-  display: flex;
-
-  justify-content: space-between;
-
-  font-size: 9px;
-
-  color: #64748b;
-}
-
-.pie-final {
-  text-align: center;
-
-  margin-top: 8px;
-
-  font-size: 8px;
-
-  color: #64748b;
-}
-
-tr {
-  page-break-inside: avoid;
-}
-
-thead {
-  display: table-header-group;
-}
-
-`;
-
-// =====================================================
-// ENCABEZADO
-// =====================================================
-
-function encabezado(
-  nombre: string,
-  logo?: string,
-  direccion?: string,
-  telefono?: string,
-  correo?: string
+function crearDocumento(
+  titulo: string,
+  laboratorio: Laboratorio,
+  paciente: string,
+  ci: string,
+  telefono: string,
+  fecha: string,
+  filasInfo: Array<[string, string]>,
+  analisis: AnalisisPDF[],
+  total: number,
+  esVenta: boolean
 ): string {
+  // ===================================================
+  // LOGO
+  // ===================================================
+
+  const logo = laboratorio.logo;
+
+  const logoValido =
+    /^(https:\/\/|data:image\/(png|jpeg|webp);base64,)/i.test(
+      logo
+    );
+
+  const logoSeguro = logoValido
+    ? `
+      <img
+        src="${htmlSeguro(logo)}"
+        alt="Logo"
+      />
+    `
+    : "";
+
+  // ===================================================
+  // FILAS DE ANÁLISIS
+  // ===================================================
+
+  const detalles =
+    analisis
+      .map((item) => {
+        const cant = Math.max(
+          1,
+          num(item.cantidad ?? 1)
+        );
+
+        const precio = num(
+          item.precio ?? item.precioUnitario
+        );
+
+        const subtotal =
+          item.subtotal == null
+            ? precio * cant
+            : num(item.subtotal);
+
+        return `
+          <tr>
+            <td>
+              ${mostrar(
+                valor(
+                  item.nombre,
+                  item.nombreAnalisis,
+                  item.tipo
+                )
+              )}
+            </td>
+
+            <td class="derecha">
+              Bs ${bs(precio)}
+            </td>
+
+            <td class="centro">
+              ${cant}
+            </td>
+
+            <td class="derecha">
+              Bs ${bs(subtotal)}
+            </td>
+          </tr>
+        `;
+      })
+      .join("") ||
+    `
+      <tr>
+        <td colspan="4">
+          Sin análisis registrados
+        </td>
+      </tr>
+    `;
+
+  // ===================================================
+  // INFORMACIÓN DE LA VENTA
+  // ===================================================
+
+  const info = filasInfo
+    .map(([nombre, contenido]) => {
+      return `
+        <tr>
+          <th>
+            ${htmlSeguro(nombre)}
+          </th>
+
+          <td>
+            ${mostrar(contenido)}
+          </td>
+        </tr>
+      `;
+    })
+    .join("");
+
+  // ===================================================
+  // DOCUMENTO COMPLETO
+  // ===================================================
+
   return `
+<!DOCTYPE html>
+<html lang="es">
 
-<div class="encabezado">
+<head>
+  <meta charset="utf-8">
 
-  ${crearLogo(logo)}
+  <title>
+    ${htmlSeguro(titulo)}
+  </title>
 
-  <div class="datos-laboratorio">
+  <style>
 
-    <div class="nombre-laboratorio">
-      ${mostrar(nombre)}
+    @page {
+      size: A4;
+      margin: 0;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      padding: 0;
+      margin: 0;
+    }
+
+    body {
+      font-family: Arial, Helvetica, sans-serif;
+      color: #334155;
+      background: white;
+      font-size: 10px;
+
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+
+    .pagina {
+      padding: 14mm 15mm 18mm;
+      min-height: 297mm;
+      position: relative;
+    }
+
+    .barra {
+      height: 5mm;
+      background: #2563eb;
+
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+    }
+
+    .cabecera {
+      margin-top: 2mm;
+
+      display: flex;
+      align-items: center;
+
+      min-height: 36mm;
+
+      padding: 5mm 8mm;
+
+      background: #f5f7fa;
+
+      border: 1px solid #dbe5f1;
+      border-radius: 2mm;
+
+      gap: 9mm;
+    }
+
+    .logo {
+      width: 24mm;
+      height: 28mm;
+
+      display: flex;
+      align-items: center;
+      justify-content: center;
+
+      flex-shrink: 0;
+    }
+
+    .logo img {
+      max-width: 100%;
+      max-height: 100%;
+      object-fit: contain;
+    }
+
+    .lab {
+      color: #2563eb;
+      font-weight: bold;
+
+      font-size: 14px;
+      margin-bottom: 3mm;
+    }
+
+    .contacto {
+      font-size: 8px;
+      line-height: 1.6;
+    }
+
+    .titulo {
+      background: #2563eb;
+      color: white;
+
+      text-align: center;
+
+      font-size: 12px;
+      font-weight: bold;
+
+      padding: 4mm;
+      border-radius: 2mm;
+
+      margin: 4mm 0 7mm;
+    }
+
+    .tabla {
+      border-collapse: collapse;
+      width: 100%;
+
+      table-layout: fixed;
+    }
+
+    .tabla td,
+    .tabla th {
+      border: 1px solid #dbe5f1;
+
+      padding: 3mm;
+
+      text-align: left;
+      font-size: 9px;
+      font-weight: normal;
+
+      overflow-wrap: anywhere;
+    }
+
+    .tabla th {
+      background: #eef1f7;
+      font-weight: bold;
+    }
+
+    .seccion {
+      margin: 7mm 0 4mm;
+
+      padding: 3mm 4mm;
+
+      background: #eaf2f8;
+
+      border-left: 3mm solid #2563eb;
+
+      color: #2563eb;
+
+      font-size: 10px;
+      font-weight: bold;
+
+      page-break-after: avoid;
+    }
+
+    .analisis th {
+      background: #2563eb;
+      color: #ffffff;
+      font-weight: bold;
+    }
+
+    .analisis tr:nth-child(even) td {
+      background: #f4f7fb;
+    }
+
+    .analisis td {
+      font-size: 9px;
+    }
+
+    .derecha {
+      text-align: right !important;
+    }
+
+    .centro {
+      text-align: center !important;
+    }
+
+    .total {
+      margin: 10mm 0 0 auto;
+
+      padding: 6mm 5mm;
+
+      width: 70mm;
+
+      background: #eaf2f8;
+
+      border-radius: 2mm;
+
+      color: #2563eb;
+
+      text-align: right;
+
+      font-size: 13px;
+      font-weight: bold;
+    }
+
+    .pie {
+      position: absolute;
+
+      bottom: 9mm;
+
+      left: 15mm;
+      right: 15mm;
+
+      border-top: 1px solid #dbe5f1;
+
+      padding-top: 3mm;
+
+      display: flex;
+      justify-content: space-between;
+
+      font-size: 7px;
+      color: #64748b;
+    }
+
+    .nota {
+      position: absolute;
+
+      bottom: 4mm;
+
+      left: 0;
+      right: 0;
+
+      text-align: center;
+
+      font-size: 6px;
+      color: #64748b;
+    }
+
+    tr,
+    .cabecera,
+    .titulo,
+    .total {
+      break-inside: avoid;
+    }
+
+    @media print {
+      .pagina {
+        min-height: 297mm;
+      }
+    }
+
+  </style>
+</head>
+
+<body>
+
+  <main class="pagina">
+
+    <div class="barra"></div>
+
+    <!-- ENCABEZADO INSTITUCIONAL -->
+
+    <header class="cabecera">
+
+      <div class="logo">
+        ${logoSeguro}
+      </div>
+
+      <div>
+
+        <div class="lab">
+          ${mostrar(laboratorio.nombre).toUpperCase()}
+        </div>
+
+        <div class="contacto">
+
+          ${mostrar(laboratorio.direccion)}
+
+          <br />
+
+          Tel.: ${mostrar(laboratorio.telefono)}
+
+          <br />
+
+          ${mostrar(laboratorio.correo)}
+
+        </div>
+
+      </div>
+
+    </header>
+
+    <!-- TÍTULO DEL DOCUMENTO -->
+
+    <div class="titulo">
+      ${htmlSeguro(titulo)}
     </div>
 
-    <div class="detalle-laboratorio">
-      ${mostrar(direccion)}
+    <!-- DATOS DEL PACIENTE -->
+
+    <table class="tabla">
+
+      <colgroup>
+        <col style="width:14%" />
+        <col style="width:38%" />
+        <col style="width:13%" />
+        <col style="width:35%" />
+      </colgroup>
+
+      <tbody>
+
+        <tr>
+
+          <th>PACIENTE</th>
+
+          <td>
+            ${mostrar(paciente)}
+          </td>
+
+          <th>FECHA</th>
+
+          <td>
+            ${mostrar(fecha)}
+          </td>
+
+        </tr>
+
+        <tr>
+
+          <th>CI</th>
+
+          <td>
+            ${mostrar(ci)}
+          </td>
+
+          <th>TELÉFONO</th>
+
+          <td>
+            ${mostrar(telefono)}
+          </td>
+
+        </tr>
+
+      </tbody>
+
+    </table>
+
+    <!-- INFORMACIÓN DE LA VENTA -->
+
+    <div class="seccion">
+
+      ${
+        esVenta
+          ? "INFORMACIÓN DE LA VENTA"
+          : "INFORMACIÓN DE LA SOLICITUD"
+      }
+
     </div>
 
-    <div class="detalle-laboratorio">
-      Tel.: ${mostrar(telefono)}
+    <table class="tabla">
+
+      <colgroup>
+        <col style="width:24%" />
+        <col style="width:76%" />
+      </colgroup>
+
+      <tbody>
+        ${info}
+      </tbody>
+
+    </table>
+
+    <!-- DETALLE DE ANÁLISIS -->
+
+    <div class="seccion">
+
+      ${
+        esVenta
+          ? "DETALLE DE ANÁLISIS"
+          : "ANÁLISIS SOLICITADOS"
+      }
+
     </div>
 
-    <div class="detalle-laboratorio">
-      ${mostrar(correo)}
+    <table class="tabla analisis">
+
+      <colgroup>
+        <col style="width:40%" />
+        <col style="width:20%" />
+        <col style="width:16%" />
+        <col style="width:24%" />
+      </colgroup>
+
+      <thead>
+
+        <tr>
+          <th>ANÁLISIS</th>
+          <th>PRECIO</th>
+          <th>CANTIDAD</th>
+          <th>SUBTOTAL</th>
+        </tr>
+
+      </thead>
+
+      <tbody>
+        ${detalles}
+      </tbody>
+
+    </table>
+
+    <!-- TOTAL DE LA VENTA -->
+
+    ${
+      esVenta
+        ? `
+          <div class="total">
+            TOTAL: Bs ${bs(total)}
+          </div>
+        `
+        : ""
+    }
+
+    <!-- PIE DEL DOCUMENTO -->
+
+    <footer class="pie">
+
+      <span>
+        ${mostrar(laboratorio.nombre)}
+      </span>
+
+      <span>
+        Documento generado por el Sistema de Laboratorio Clínico
+      </span>
+
+    </footer>
+
+    <div class="nota">
+      Comprobante generado con los datos registrados en el sistema.
     </div>
 
-  </div>
+  </main>
 
-</div>
-
+</body>
+</html>
 `;
 }
 
 // =====================================================
-// PIE
+// ABRIR VENTANA DE IMPRESIÓN WEB
 // =====================================================
 
-function pie(laboratorio: string): string {
-  const fecha = new Date().toLocaleString("es-BO");
+function abrirImpresionWeb(): Window {
+  if (typeof window === "undefined") {
+    throw new Error(
+      "La impresión requiere un navegador."
+    );
+  }
 
-  return `
+  const ventana = window.open("", "_blank");
 
-<div class="pie">
+  if (!ventana) {
+    throw new Error(
+      "Permite las ventanas emergentes para generar el comprobante."
+    );
+  }
 
-  <span>
-    ${mostrar(laboratorio)}
-  </span>
+  ventana.document.open();
 
-  <span>
-    Impreso: ${escapar(fecha)}
-  </span>
+  ventana.document.write(
+    "<!doctype html><html lang='es'><head><meta charset='utf-8'></head><body>Preparando comprobante...</body></html>"
+  );
 
-</div>
+  ventana.document.close();
 
-<div class="pie-final">
-  Documento generado con la información registrada en el sistema.
-</div>
-
-`;
+  return ventana;
 }
 
 // =====================================================
-// GENERAR PDF
+// TERMINAR DOCUMENTO E IMPRIMIR
 // =====================================================
 
-async function generarDocumento(
+async function terminarDocumento(
   html: string,
-  titulo: string
+  titulo: string,
+  ventana: Window | null
 ): Promise<void> {
+  // ===================================================
+  // WEB: IMPRIMIR DOCUMENTO INDEPENDIENTE
+  // ===================================================
+
   if (Platform.OS === "web") {
-    await Print.printAsync({ html });
+    if (!ventana) {
+      throw new Error(
+        "No se pudo abrir la impresión."
+      );
+    }
+
+    ventana.document.open();
+    ventana.document.write(html);
+    ventana.document.close();
+
+    // Esperar a que cargue el logo.
+
+    const imagenes = Array.from(
+      ventana.document.images
+    );
+
+    await Promise.race([
+      Promise.all(
+        imagenes.map((imagen) => {
+          if (imagen.complete) {
+            return Promise.resolve();
+          }
+
+          return new Promise<void>((resolve) => {
+            imagen.onload = () => resolve();
+            imagen.onerror = () => resolve();
+          });
+        })
+      ),
+
+      new Promise<void>((resolve) => {
+        setTimeout(resolve, 2500);
+      }),
+    ]);
+
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 250);
+    });
+
+    ventana.focus();
+
+    // Imprime solamente el comprobante.
+    ventana.print();
+
     return;
   }
+
+  // ===================================================
+  // ANDROID / IOS
+  // ===================================================
 
   const archivo = await Print.printToFileAsync({
     html,
@@ -472,510 +978,243 @@ async function generarDocumento(
 
   if (!disponible) {
     throw new Error(
-      "El dispositivo no permite compartir archivos PDF."
+      "No se puede compartir el PDF en este dispositivo."
     );
   }
 
   await Sharing.shareAsync(archivo.uri, {
     mimeType: "application/pdf",
     dialogTitle: titulo,
-    UTI: "com.adobe.pdf",
   });
 }
 
 // =====================================================
-// GENERAR NOTA DE VENTA
+// GENERAR PDF DE VENTA
 // =====================================================
 
 export async function generarPDFVenta(
   datos: DatosVentaPDF
 ): Promise<void> {
-  const lista = Array.isArray(datos.analisis)
-    ? datos.analisis
-    : [];
-
-  const filas = lista
-    .map((item) => {
-      const cant = cantidad(item.cantidad);
-
-      const precio = Number(item.precio ?? 0);
-
-      const precioValido =
-        Number.isFinite(precio) ? precio : 0;
-
-      const subtotal = cant * precioValido;
-
-      return `
-
-<tr>
-
-<td>
-  ${mostrar(item.nombre || item.tipo)}
-</td>
-
-<td class="centro">
-  ${cant}
-</td>
-
-<td class="derecha">
-  Bs ${dinero(precioValido)}
-</td>
-
-<td class="derecha">
-  Bs ${dinero(subtotal)}
-</td>
-
-</tr>
-
-`;
-    })
-    .join("");
-
-  const totalCalculado = lista.reduce(
-    (acumulado, item) => {
-      const precio = Number(item.precio ?? 0);
-
-      return (
-        acumulado +
-        cantidad(item.cantidad) *
-          (Number.isFinite(precio) ? precio : 0)
-      );
-    },
-    0
-  );
-
-  const total =
-    datos.total !== undefined &&
-    datos.total !== null &&
-    texto(datos.total) !== ""
-      ? datos.total
-      : totalCalculado;
-
-  const html = `
-
-<!DOCTYPE html>
-<html lang="es">
-
-<head>
-
-<meta charset="UTF-8">
-
-<meta
-  name="viewport"
-  content="width=device-width, initial-scale=1.0"
->
-
-<style>
-${estilos}
-</style>
-
-</head>
-
-<body>
-
-<div class="barra-superior"></div>
-
-<!-- ENCABEZADO -->
-
-${encabezado(
-  datos.laboratorio || "Laboratorio Clínico",
-  datos.laboratorioLogo,
-  datos.laboratorioDireccion,
-  datos.laboratorioTelefono,
-  datos.laboratorioCorreo
-)}
-
-<!-- TÍTULO -->
-
-<div class="titulo-principal">
-  NOTA DE VENTA
-</div>
-
-<!-- DATOS DEL PACIENTE -->
-
-<table class="tabla-datos">
-
-<colgroup>
-  <col style="width:12%">
-  <col style="width:40%">
-  <col style="width:11%">
-  <col style="width:37%">
-</colgroup>
-
-<tr>
-
-<td class="etiqueta">PACIENTE</td>
-
-<td class="valor">
-  ${mostrar(datos.paciente)}
-</td>
-
-<td class="etiqueta">EDAD</td>
-
-<td class="valor">
-  ${mostrar(datos.edad)}
-</td>
-
-</tr>
-
-<tr>
-
-<td class="etiqueta">CI</td>
-
-<td class="valor">
-  ${mostrar(datos.ci)}
-</td>
-
-<td class="etiqueta">SEXO</td>
-
-<td class="valor">
-  ${mostrar(datos.sexo)}
-</td>
-
-</tr>
-
-<tr>
-
-<td class="etiqueta">CORREO</td>
-
-<td class="valor">
-  ${mostrar(datos.correo)}
-</td>
-
-<td class="etiqueta">FECHA</td>
-
-<td class="valor">
-  ${mostrar(datos.fecha)}
-</td>
-
-</tr>
-
-</table>
-
-<!-- INFORMACIÓN DE VENTA -->
-
-<div class="titulo-seccion">
-  INFORMACIÓN DE LA VENTA
-</div>
-
-<table class="tabla-datos">
-
-<colgroup>
-  <col style="width:24%">
-  <col style="width:76%">
-</colgroup>
-
-<tr>
-
-<td class="etiqueta">N.º VENTA</td>
-
-<td class="valor">
-  ${mostrar(datos.codigo)}
-</td>
-
-</tr>
-
-<tr>
-
-<td class="etiqueta">N.º ORDEN</td>
-
-<td class="valor">
-  ${mostrar(datos.ordenId)}
-</td>
-
-</tr>
-
-<tr>
-
-<td class="etiqueta">N.º SOLICITUD</td>
-
-<td class="valor">
-  ${mostrar(datos.solicitudId)}
-</td>
-
-</tr>
-
-<tr>
-
-<td class="etiqueta">MÉTODO DE PAGO</td>
-
-<td class="valor">
-  ${mostrar(datos.metodoPago)}
-</td>
-
-</tr>
-
-<tr>
-
-<td class="etiqueta">ESTADO</td>
-
-<td class="valor">
-  ${mostrar(datos.estado)}
-</td>
-
-</tr>
-
-<tr>
-
-<td class="etiqueta">FECHA</td>
-
-<td class="valor">
-  ${mostrar(datos.fecha)}
-</td>
-
-</tr>
-
-</table>
-
-<!-- DETALLE -->
-
-<div class="titulo-seccion">
-  DETALLE DE ANÁLISIS
-</div>
-
-<table class="tabla-analisis">
-
-<colgroup>
-  <col style="width:47%">
-  <col style="width:18%">
-  <col style="width:15%">
-  <col style="width:20%">
-</colgroup>
-
-<thead>
-
-<tr>
-
-<th>ANÁLISIS</th>
-<th>CANTIDAD</th>
-<th>PRECIO</th>
-<th>SUBTOTAL</th>
-
-</tr>
-
-</thead>
-
-<tbody>
-
-${
-  filas ||
-  `
-  <tr>
-    <td colspan="4" class="centro">
-      Sin análisis registrados.
-    </td>
-  </tr>
-  `
-}
-
-</tbody>
-
-</table>
-
-<!-- TOTAL -->
-
-<div class="total-contenedor">
-
-  <div class="total">
-    TOTAL: Bs ${dinero(total)}
-  </div>
-
-</div>
-
-<!-- AGRADECIMIENTO -->
-
-<div class="agradecimiento">
-  Gracias por confiar en nuestros servicios.
-</div>
-
-<!-- PIE -->
-
-${pie(
-  datos.laboratorio || "Laboratorio Clínico"
-)}
-
-</body>
-
-</html>
-
-`;
-
-  await generarDocumento(
-    html,
-    "Nota de venta"
-  );
+  // IMPORTANTE:
+  // Abrir la ventana antes de consultar Firebase.
+  // Esto evita que el navegador bloquee la impresión.
+
+  const ventana =
+    Platform.OS === "web"
+      ? abrirImpresionWeb()
+      : null;
+
+  try {
+    // =================================================
+    // DATOS DEL LABORATORIO
+    // =================================================
+
+    const {
+      laboratorio,
+      laboratorioId,
+    } = await datosInstitucionales(datos);
+
+    // =================================================
+    // DATOS DEL PACIENTE
+    // =================================================
+
+    const telefono = await telefonoPaciente(
+      datos,
+      laboratorioId
+    );
+
+    // =================================================
+    // ANÁLISIS
+    // =================================================
+
+    const analisis = Array.isArray(datos.analisis)
+      ? datos.analisis
+      : [];
+
+    // =================================================
+    // TOTAL
+    // =================================================
+
+    const total =
+      datos.total == null
+        ? analisis.reduce((suma, item) => {
+            const cantidad = Math.max(
+              1,
+              num(item.cantidad ?? 1)
+            );
+
+            const precio = num(
+              item.precio ?? item.precioUnitario
+            );
+
+            const subtotal =
+              item.subtotal == null
+                ? precio * cantidad
+                : num(item.subtotal);
+
+            return suma + subtotal;
+          }, 0)
+        : num(datos.total);
+
+    // =================================================
+    // DOCUMENTO
+    // =================================================
+
+    const html = crearDocumento(
+      "COMPROBANTE DE VENTA",
+
+      laboratorio,
+
+      txt(datos.paciente),
+
+      txt(datos.ci),
+
+      telefono,
+
+      valor(
+        datos.fecha,
+        "Sin fecha"
+      ),
+
+      [
+        [
+          "MÉTODO DE PAGO",
+          txt(datos.metodoPago).toUpperCase(),
+        ],
+
+        [
+          "ESTADO",
+          valor(
+            datos.estado,
+            "pagada"
+          ).toUpperCase(),
+        ],
+
+        [
+          "FECHA",
+          valor(
+            datos.fecha,
+            "Sin fecha"
+          ),
+        ],
+      ],
+
+      analisis,
+
+      total,
+
+      true
+    );
+
+    await terminarDocumento(
+      html,
+      "Comprobante de venta",
+      ventana
+    );
+  } catch (error) {
+    if (
+      ventana &&
+      !ventana.closed
+    ) {
+      ventana.close();
+    }
+
+    throw error;
+  }
 }
 
 // =====================================================
-// GENERAR SOLICITUD DE ANÁLISIS
+// GENERAR PDF DE SOLICITUD
 // =====================================================
 
 export async function generarPDFAnalisis(
   datos: DatosAnalisisPDF
 ): Promise<void> {
-  const lista = Array.isArray(datos.analisis)
-    ? datos.analisis
-    : [];
+  const ventana =
+    Platform.OS === "web"
+      ? abrirImpresionWeb()
+      : null;
 
-  const filas = lista
-    .map(
-      (item, indice) => `
+  try {
+    const laboratorio: Laboratorio = {
+      nombre: valor(
+        datos.laboratorio,
+        "Laboratorio Clínico"
+      ),
 
-<tr>
+      direccion: txt(
+        datos.laboratorioDireccion
+      ),
 
-<td class="centro">
-  ${indice + 1}
-</td>
+      telefono: txt(
+        datos.laboratorioTelefono
+      ),
 
-<td>
-  ${mostrar(item.nombre)}
-</td>
+      correo: txt(
+        datos.laboratorioCorreo
+      ),
 
-<td>
-  ${mostrar(item.tipo)}
-</td>
+      logo: txt(
+        datos.laboratorioLogo
+      ),
+    };
 
-</tr>
+    const html = crearDocumento(
+      "SOLICITUD DE ANÁLISIS",
 
-`
-    )
-    .join("");
+      laboratorio,
 
-  const html = `
+      txt(datos.paciente),
 
-<!DOCTYPE html>
-<html lang="es">
+      txt(datos.ci),
 
-<head>
+      "",
 
-<meta charset="UTF-8">
+      valor(
+        datos.fecha,
+        "Sin fecha"
+      ),
 
-<meta
-  name="viewport"
-  content="width=device-width, initial-scale=1.0"
->
+      [
+        [
+          "CÓDIGO",
+          txt(datos.codigo),
+        ],
 
-<style>
-${estilos}
-</style>
+        [
+          "ESTADO",
+          txt(datos.estado),
+        ],
 
-</head>
+        [
+          "FECHA",
+          valor(
+            datos.fecha,
+            "Sin fecha"
+          ),
+        ],
+      ],
 
-<body>
+      datos.analisis || [],
 
-<div class="barra-superior"></div>
+      0,
 
-${encabezado(
-  datos.laboratorio || "Laboratorio Clínico",
-  datos.laboratorioLogo,
-  datos.laboratorioDireccion,
-  datos.laboratorioTelefono,
-  datos.laboratorioCorreo
-)}
+      false
+    );
 
-<div class="titulo-principal">
-  SOLICITUD DE ANÁLISIS
-</div>
+    await terminarDocumento(
+      html,
+      "Solicitud de análisis",
+      ventana
+    );
+  } catch (error) {
+    if (
+      ventana &&
+      !ventana.closed
+    ) {
+      ventana.close();
+    }
 
-<table class="tabla-datos">
-
-<tr>
-
-<td class="etiqueta">PACIENTE</td>
-
-<td class="valor">
-  ${mostrar(datos.paciente)}
-</td>
-
-</tr>
-
-<tr>
-
-<td class="etiqueta">CI</td>
-
-<td class="valor">
-  ${mostrar(datos.ci)}
-</td>
-
-</tr>
-
-<tr>
-
-<td class="etiqueta">N.º SOLICITUD</td>
-
-<td class="valor">
-  ${mostrar(datos.codigo)}
-</td>
-
-</tr>
-
-<tr>
-
-<td class="etiqueta">FECHA</td>
-
-<td class="valor">
-  ${mostrar(datos.fecha)}
-</td>
-
-</tr>
-
-<tr>
-
-<td class="etiqueta">ESTADO</td>
-
-<td class="valor">
-  ${mostrar(datos.estado)}
-</td>
-
-</tr>
-
-</table>
-
-<div class="titulo-seccion">
-  ANÁLISIS SOLICITADOS
-</div>
-
-<table class="tabla-analisis">
-
-<thead>
-
-<tr>
-  <th>N.º</th>
-  <th>ANÁLISIS</th>
-  <th>TIPO</th>
-</tr>
-
-</thead>
-
-<tbody>
-
-${
-  filas ||
-  `
-  <tr>
-    <td colspan="3" class="centro">
-      Sin análisis registrados.
-    </td>
-  </tr>
-  `
-}
-
-</tbody>
-
-</table>
-
-${pie(
-  datos.laboratorio || "Laboratorio Clínico"
-)}
-
-</body>
-
-</html>
-
-`;
-
-  await generarDocumento(
-    html,
-    "Solicitud de análisis"
-  );
+    throw error;
+  }
 }

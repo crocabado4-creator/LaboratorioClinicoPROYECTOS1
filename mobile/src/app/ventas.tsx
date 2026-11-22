@@ -87,23 +87,24 @@ type Usuario = {
 // FUNCIONES AUXILIARES
 // ======================================================
 
-function texto(valor: any): string {
+function texto(valor: unknown): string {
   return String(valor ?? "").trim();
 }
 
-function normalizar(valor: any): string {
+function normalizar(valor: unknown): string {
   return texto(valor)
     .toLowerCase()
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "");
 }
 
-function numero(valor: any): number {
+function numero(valor: unknown): number {
   const n = Number(valor ?? 0);
+
   return Number.isFinite(n) ? n : 0;
 }
 
-function dinero(valor: any): string {
+function dinero(valor: unknown): string {
   return numero(valor).toFixed(2);
 }
 
@@ -121,7 +122,9 @@ function obtenerFecha(valor: any): Date | null {
 
     const fecha = new Date(valor);
 
-    return Number.isNaN(fecha.getTime()) ? null : fecha;
+    return Number.isNaN(fecha.getTime())
+      ? null
+      : fecha;
   } catch {
     return null;
   }
@@ -163,23 +166,29 @@ function fechaValida(valor: string): boolean {
 }
 
 // ======================================================
-// PANTALLA
+// COMPONENTE PRINCIPAL
 // ======================================================
 
 export default function VentasScreen() {
   const router = useRouter();
 
-  const [usuario, setUsuario] = useState<Usuario | null>(null);
+  // ====================================================
+  // DATOS
+  // ====================================================
 
+  const [usuario, setUsuario] = useState<Usuario | null>(null);
   const [pacientes, setPacientes] = useState<Paciente[]>([]);
   const [solicitudes, setSolicitudes] = useState<Solicitud[]>([]);
   const [ventas, setVentas] = useState<Venta[]>([]);
+
+  // ====================================================
+  // ESTADOS DE CARGA
+  // ====================================================
 
   const [cargando, setCargando] = useState(true);
   const [actualizando, setActualizando] = useState(false);
   const [guardando, setGuardando] = useState(false);
   const [generandoPDF, setGenerandoPDF] = useState("");
-
   const [error, setError] = useState("");
 
   // ====================================================
@@ -195,21 +204,24 @@ export default function VentasScreen() {
   const [mostrarPacientes, setMostrarPacientes] = useState(false);
 
   // ====================================================
-  // REGISTRAR VENTA
+  // NUEVA VENTA
   // ====================================================
 
   const [busquedaSolicitud, setBusquedaSolicitud] = useState("");
 
-  const [solicitudSeleccionadaId, setSolicitudSeleccionadaId] =
-    useState("");
+  const [
+    solicitudSeleccionadaId,
+    setSolicitudSeleccionadaId,
+  ] = useState("");
 
   const [metodoPago, setMetodoPago] = useState("efectivo");
 
-  // NUEVO: CONFIRMACIÓN DEL PAGO QR
-  const [pagoQRConfirmado, setPagoQRConfirmado] =
-    useState(false);
+  const [pagoQRConfirmado, setPagoQRConfirmado] = useState(false);
 
-  // DETALLE
+  // ====================================================
+  // MODAL DE DETALLE
+  // ====================================================
+
   const [ventaDetalle, setVentaDetalle] = useState<Venta | null>(
     null
   );
@@ -218,7 +230,7 @@ export default function VentasScreen() {
     normalizar(usuario?.rol) === "recepcionista";
 
   // ====================================================
-  // REINICIAR CONFIRMACIÓN QR
+  // REINICIAR VERIFICACIÓN QR
   // ====================================================
 
   useEffect(() => {
@@ -293,7 +305,8 @@ export default function VentasScreen() {
           console.error("Error de acceso a Ventas:", e);
 
           setError(
-            e?.message || "No se pudo abrir Gestión de ventas."
+            e?.message ||
+              "No se pudo abrir Gestión de ventas."
           );
         } finally {
           setCargando(false);
@@ -305,7 +318,7 @@ export default function VentasScreen() {
   }, []);
 
   // ====================================================
-  // CARGAR FIRESTORE
+  // CARGAR DATOS DE FIRESTORE
   // ====================================================
 
   async function cargarDatos(laboratorioId: string) {
@@ -324,12 +337,19 @@ export default function VentasScreen() {
       where("laboratorioId", "==", laboratorioId)
     );
 
-    const [pacientesSnap, solicitudesSnap, ventasSnap] =
-      await Promise.all([
-        getDocs(consultaPacientes),
-        getDocs(consultaSolicitudes),
-        getDocs(consultaVentas),
-      ]);
+    const [
+      pacientesSnap,
+      solicitudesSnap,
+      ventasSnap,
+    ] = await Promise.all([
+      getDocs(consultaPacientes),
+      getDocs(consultaSolicitudes),
+      getDocs(consultaVentas),
+    ]);
+
+    // ==================================================
+    // PACIENTES
+    // ==================================================
 
     const pacientesLista: Paciente[] = pacientesSnap.docs.map(
       (item) => {
@@ -337,13 +357,29 @@ export default function VentasScreen() {
 
         return {
           id: item.id,
-          pacienteId: texto(datos.pacienteId || item.id),
-          nombres: texto(datos.nombres || datos.nombre),
-          apellidos: texto(datos.apellidos || datos.apellido),
-          ci: texto(datos.ci || datos.carnet),
+
+          pacienteId: texto(
+            datos.pacienteId || item.id
+          ),
+
+          nombres: texto(
+            datos.nombres || datos.nombre
+          ),
+
+          apellidos: texto(
+            datos.apellidos || datos.apellido
+          ),
+
+          ci: texto(
+            datos.ci || datos.carnet
+          ),
         };
       }
     );
+
+    // ==================================================
+    // SOLICITUDES
+    // ==================================================
 
     const solicitudesLista: Solicitud[] =
       solicitudesSnap.docs.map((item) => {
@@ -351,49 +387,91 @@ export default function VentasScreen() {
 
         return {
           id: item.id,
-          solicitudId: texto(datos.solicitudId || item.id),
+
+          solicitudId: texto(
+            datos.solicitudId || item.id
+          ),
+
           pacienteId: texto(datos.pacienteId),
+
           laboratorioId: texto(datos.laboratorioId),
-          estado: texto(datos.estado || "pendiente"),
-          total: numero(datos.total ?? datos.montoTotal),
+
+          estado: texto(
+            datos.estado || "pendiente"
+          ),
+
+          total: numero(
+            datos.total ?? datos.montoTotal
+          ),
+
           analisis: Array.isArray(datos.analisis)
             ? datos.analisis
             : [],
         };
       });
 
-    const ventasLista: Venta[] = ventasSnap.docs.map((item) => {
-      const datos = item.data();
+    // ==================================================
+    // VENTAS
+    // ==================================================
 
-      return {
-        id: item.id,
-        ventaId: texto(datos.ventaId || item.id),
-        solicitudId: texto(datos.solicitudId),
-        ordenId: texto(datos.ordenId),
-        pacienteId: texto(datos.pacienteId),
-        laboratorioId: texto(datos.laboratorioId),
-        metodoPago: texto(datos.metodoPago || datos.metodo_pago),
-        total: numero(datos.total ?? datos.montoTotal),
-        usuarioId: texto(
-          datos.usuarioId ||
-            datos.empleadoId ||
-            datos.registradoPor
-        ),
-        fecha:
-          datos.fecha ||
-          datos.fechaCreacion ||
-          datos.createdAt ||
-          null,
-        estado: texto(datos.estado || "pagada"),
-        analisis: Array.isArray(datos.analisis)
-          ? datos.analisis
-          : [],
-      };
-    });
+    const ventasLista: Venta[] = ventasSnap.docs.map(
+      (item) => {
+        const datos = item.data();
+
+        return {
+          id: item.id,
+
+          ventaId: texto(
+            datos.ventaId || item.id
+          ),
+
+          solicitudId: texto(datos.solicitudId),
+
+          ordenId: texto(datos.ordenId),
+
+          pacienteId: texto(datos.pacienteId),
+
+          laboratorioId: texto(datos.laboratorioId),
+
+          metodoPago: texto(
+            datos.metodoPago || datos.metodo_pago
+          ),
+
+          total: numero(
+            datos.total ?? datos.montoTotal
+          ),
+
+          usuarioId: texto(
+            datos.usuarioId ||
+              datos.empleadoId ||
+              datos.registradoPor
+          ),
+
+          fecha:
+            datos.fecha ||
+            datos.fechaCreacion ||
+            datos.createdAt ||
+            null,
+
+          estado: texto(
+            datos.estado || "pagada"
+          ),
+
+          analisis: Array.isArray(datos.analisis)
+            ? datos.analisis
+            : [],
+        };
+      }
+    );
+
+    // Ordenar del más reciente al más antiguo.
 
     ventasLista.sort((a, b) => {
-      const fechaA = obtenerFecha(a.fecha)?.getTime() || 0;
-      const fechaB = obtenerFecha(b.fecha)?.getTime() || 0;
+      const fechaA =
+        obtenerFecha(a.fecha)?.getTime() || 0;
+
+      const fechaB =
+        obtenerFecha(b.fecha)?.getTime() || 0;
 
       return fechaB - fechaA;
     });
@@ -403,16 +481,22 @@ export default function VentasScreen() {
     setVentas(ventasLista);
   }
 
+  // ====================================================
+  // ACTUALIZAR
+  // ====================================================
+
   async function actualizar() {
     if (!usuario) return;
 
     try {
       setActualizando(true);
+
       await cargarDatos(usuario.laboratorioId);
     } catch (e: any) {
       Alert.alert(
         "Error",
-        e?.message || "No se pudieron actualizar las ventas."
+        e?.message ||
+          "No se pudieron actualizar las ventas."
       );
     } finally {
       setActualizando(false);
@@ -434,7 +518,9 @@ export default function VentasScreen() {
   function nombrePaciente(pacienteId: string): string {
     const paciente = obtenerPaciente(pacienteId);
 
-    if (!paciente) return "Paciente no encontrado";
+    if (!paciente) {
+      return "Paciente no encontrado";
+    }
 
     return `${paciente.nombres} ${paciente.apellidos}`.trim();
   }
@@ -449,7 +535,8 @@ export default function VentasScreen() {
 
   const solicitudesPendientes = useMemo(() => {
     return solicitudes.filter(
-      (item) => normalizar(item.estado) === "pendiente"
+      (item) =>
+        normalizar(item.estado) === "pendiente"
     );
   }, [solicitudes]);
 
@@ -472,19 +559,22 @@ export default function VentasScreen() {
         normalizar(item.id).includes(buscar)
       );
     });
-  }, [solicitudesPendientes, pacientes, busquedaSolicitud]);
+  }, [
+    solicitudesPendientes,
+    pacientes,
+    busquedaSolicitud,
+  ]);
 
   const solicitudSeleccionada = solicitudes.find(
     (item) => item.id === solicitudSeleccionadaId
   );
 
-  // NUEVO: REINICIAR QR SI CAMBIA EL TOTAL
   useEffect(() => {
     setPagoQRConfirmado(false);
   }, [solicitudSeleccionada?.total]);
 
   // ====================================================
-  // FILTROS DEL HISTORIAL
+  // FILTROS DEL HISTORIAL DE VENTAS
   // ====================================================
 
   const ventasFiltradas = useMemo(() => {
@@ -510,15 +600,18 @@ export default function VentasScreen() {
         venta.pacienteId === pacienteFiltro;
 
       const coincideUsuario =
-        !uid || normalizar(venta.usuarioId).includes(uid);
+        !uid ||
+        normalizar(venta.usuarioId).includes(uid);
 
       const fechaVenta = fechaISO(venta.fecha);
 
       const coincideDesde =
-        !fechaDesde || fechaVenta >= fechaDesde;
+        !fechaDesde ||
+        fechaVenta >= fechaDesde;
 
       const coincideHasta =
-        !fechaHasta || fechaVenta <= fechaHasta;
+        !fechaHasta ||
+        fechaVenta <= fechaHasta;
 
       return (
         coincideBusqueda &&
@@ -539,7 +632,7 @@ export default function VentasScreen() {
   ]);
 
   // ====================================================
-  // REGISTRAR VENTA + GENERAR ORDEN
+  // REGISTRAR VENTA Y GENERAR ORDEN
   // ====================================================
 
   async function registrarVenta() {
@@ -548,6 +641,7 @@ export default function VentasScreen() {
         "Sin permiso",
         "Solo Recepcionista puede registrar ventas."
       );
+
       return;
     }
 
@@ -556,10 +650,10 @@ export default function VentasScreen() {
         "Selecciona una solicitud",
         "Debes elegir una solicitud pendiente."
       );
+
       return;
     }
 
-    // NUEVO: VERIFICAR PAGO QR
     if (
       metodoPago === "qr" &&
       !pagoQRConfirmado
@@ -568,6 +662,7 @@ export default function VentasScreen() {
         "Pago QR pendiente",
         "Primero verifica que el dinero fue recibido en la cuenta bancaria del laboratorio."
       );
+
       return;
     }
 
@@ -582,27 +677,38 @@ export default function VentasScreen() {
         solicitudSeleccionada.id
       );
 
-      const ventaRef = doc(collection(db, "ventas"));
-      const ordenRef = doc(collection(db, "ordenes"));
+      const ventaRef = doc(
+        collection(db, "ventas")
+      );
+
+      const ordenRef = doc(
+        collection(db, "ordenes")
+      );
 
       await runTransaction(db, async (transaccion) => {
-        const solicitudSnap = await transaccion.get(solicitudRef);
+        const solicitudSnap =
+          await transaccion.get(solicitudRef);
 
         if (!solicitudSnap.exists()) {
-          throw new Error("La solicitud no existe.");
+          throw new Error(
+            "La solicitud no existe."
+          );
         }
 
         const datos = solicitudSnap.data();
 
         if (
-          texto(datos.laboratorioId) !== usuario.laboratorioId
+          texto(datos.laboratorioId) !==
+          usuario.laboratorioId
         ) {
           throw new Error(
             "La solicitud pertenece a otro laboratorio."
           );
         }
 
-        if (normalizar(datos.estado) !== "pendiente") {
+        if (
+          normalizar(datos.estado) !== "pendiente"
+        ) {
           throw new Error(
             "Esta solicitud ya no está pendiente."
           );
@@ -612,7 +718,9 @@ export default function VentasScreen() {
           ? datos.analisis
           : [];
 
-        const total = numero(datos.total ?? datos.montoTotal);
+        const total = numero(
+          datos.total ?? datos.montoTotal
+        );
 
         if (!analisis.length) {
           throw new Error(
@@ -626,9 +734,14 @@ export default function VentasScreen() {
           );
         }
 
-        const pacienteId = texto(datos.pacienteId);
+        const pacienteId = texto(
+          datos.pacienteId
+        );
 
+        // ==============================================
         // CREAR VENTA
+        // ==============================================
+
         transaccion.set(ventaRef, {
           ventaId: ventaRef.id,
           solicitudId: solicitudRef.id,
@@ -644,17 +757,23 @@ export default function VentasScreen() {
           fecha: serverTimestamp(),
           fechaCreacion: serverTimestamp(),
 
-          // NUEVO: REGISTRO DE VERIFICACIÓN QR
           ...(metodoPago === "qr"
             ? {
                 pagoQRVerificado: true,
-                pagoQRVerificadoPor: usuario.uid,
-                pagoQRVerificadoEn: serverTimestamp(),
+
+                pagoQRVerificadoPor:
+                  usuario.uid,
+
+                pagoQRVerificadoEn:
+                  serverTimestamp(),
               }
             : {}),
         });
 
-        // CREAR ORDEN INDEPENDIENTE
+        // ==============================================
+        // CREAR ORDEN
+        // ==============================================
+
         transaccion.set(ordenRef, {
           ordenId: ordenRef.id,
           solicitudId: solicitudRef.id,
@@ -668,7 +787,10 @@ export default function VentasScreen() {
           fechaCreacion: serverTimestamp(),
         });
 
+        // ==============================================
         // ACTUALIZAR SOLICITUD
+        // ==============================================
+
         transaccion.update(solicitudRef, {
           estado: "pagada",
           ventaId: ventaRef.id,
@@ -682,18 +804,24 @@ export default function VentasScreen() {
       setMetodoPago("efectivo");
       setPagoQRConfirmado(false);
 
-      await cargarDatos(usuario.laboratorioId);
+      await cargarDatos(
+        usuario.laboratorioId
+      );
 
       Alert.alert(
         "Venta registrada",
         `La venta y la orden se crearon correctamente.\n\nVenta: ${ventaRef.id}\nOrden: ${ordenRef.id}`
       );
     } catch (e: any) {
-      console.error("Error registrando venta:", e);
+      console.error(
+        "Error registrando venta:",
+        e
+      );
 
       Alert.alert(
         "Error",
-        e?.message || "No se pudo registrar la venta."
+        e?.message ||
+          "No se pudo registrar la venta."
       );
     } finally {
       setGuardando(false);
@@ -701,10 +829,17 @@ export default function VentasScreen() {
   }
 
   // ====================================================
-  // PDF
+  // PDF DE VENTA - CORREGIDO
   // ====================================================
 
   async function imprimirVenta(venta: Venta) {
+    if (generandoPDF) return;
+
+    // IMPORTANTE:
+    // Se llama a generarPDFVenta dentro de la
+    // acción del usuario para que el servicio
+    // pueda abrir la ventana de impresión.
+
     try {
       setGenerandoPDF(venta.id);
 
@@ -714,29 +849,63 @@ export default function VentasScreen() {
           item.solicitudId === venta.solicitudId
       );
 
-      const paciente = obtenerPaciente(venta.pacienteId);
+      const paciente = obtenerPaciente(
+        venta.pacienteId
+      );
+
+      // Se prioriza el detalle de la solicitud
+      // porque algunas ventas no guardan
+      // los análisis directamente.
 
       const analisis =
         solicitud?.analisis?.length
           ? solicitud.analisis
           : venta.analisis;
 
+      // ==============================================
+      // ENVIAR DATOS COMPLETOS AL SERVICIO PDF
+      // ==============================================
+
       await generarPDFVenta({
         codigo: venta.ventaId || venta.id,
-        fecha: fechaVisible(venta.fecha),
+
+        fecha: fechaVisible(
+          venta.fecha
+        ),
+
+        laboratorioId:
+          venta.laboratorioId ||
+          usuario?.laboratorioId ||
+          "",
+
         laboratorio: "Laboratorio Clínico",
-        paciente: nombrePaciente(venta.pacienteId),
+
+        pacienteId: venta.pacienteId,
+
+        paciente: nombrePaciente(
+          venta.pacienteId
+        ),
+
         ci: paciente?.ci || "",
+
         metodoPago: venta.metodoPago,
+
+        estado: venta.estado || "pagada",
+
         total: venta.total,
+
         analisis,
       });
     } catch (e: any) {
-      console.error("Error generando PDF:", e);
+      console.error(
+        "Error generando PDF:",
+        e
+      );
 
       Alert.alert(
         "Error",
-        e?.message || "No se pudo generar el PDF."
+        e?.message ||
+          "No se pudo generar el PDF."
       );
     } finally {
       setGenerandoPDF("");
@@ -744,13 +913,16 @@ export default function VentasScreen() {
   }
 
   // ====================================================
-  // CARGANDO
+  // PANTALLA DE CARGA
   // ====================================================
 
   if (cargando) {
     return (
       <View style={styles.centrado}>
-        <ActivityIndicator size="large" color="#0284C7" />
+        <ActivityIndicator
+          size="large"
+          color="#0284C7"
+        />
 
         <Text style={styles.cargandoTexto}>
           Cargando gestión de ventas...
@@ -760,7 +932,7 @@ export default function VentasScreen() {
   }
 
   // ====================================================
-  // ERROR
+  // PANTALLA DE ERROR
   // ====================================================
 
   if (error || !usuario) {
@@ -778,7 +950,9 @@ export default function VentasScreen() {
           style={styles.botonAzul}
           onPress={() => router.back()}
         >
-          <Text style={styles.botonBlanco}>Volver</Text>
+          <Text style={styles.botonBlanco}>
+            Volver
+          </Text>
         </Pressable>
       </View>
     );
@@ -800,10 +974,14 @@ export default function VentasScreen() {
         }
         keyboardShouldPersistTaps="handled"
       >
-        {/* ENCABEZADO */}
+        {/* ==========================================
+            ENCABEZADO
+        ========================================== */}
 
         <View style={styles.encabezado}>
-          <Pressable onPress={() => router.back()}>
+          <Pressable
+            onPress={() => router.back()}
+          >
             <Text style={styles.volver}>
               ← Volver
             </Text>
@@ -818,12 +996,15 @@ export default function VentasScreen() {
           </Text>
 
           <Text style={styles.subtitulo}>
-            Registra la venta de una solicitud y genera una
-            orden independiente para el procesamiento.
+            Registra la venta de una solicitud
+            y genera una orden independiente
+            para el procesamiento.
           </Text>
         </View>
 
-        {/* ESTADÍSTICAS */}
+        {/* ==========================================
+            ESTADÍSTICAS
+        ========================================== */}
 
         <View style={styles.estadisticas}>
           <View style={styles.estadistica}>
@@ -857,9 +1038,9 @@ export default function VentasScreen() {
           </View>
         </View>
 
-        {/* =========================================== */}
-        {/* REGISTRAR NUEVA VENTA */}
-        {/* =========================================== */}
+        {/* ==========================================
+            REGISTRAR VENTA
+        ========================================== */}
 
         {puedeRegistrar && (
           <View style={styles.tarjeta}>
@@ -868,8 +1049,8 @@ export default function VentasScreen() {
             </Text>
 
             <Text style={styles.descripcion}>
-              Selecciona una solicitud pendiente para
-              registrar el pago y generar su orden.
+              Selecciona una solicitud pendiente
+              para registrar el pago y generar su orden.
             </Text>
 
             <Text style={styles.label}>
@@ -884,48 +1065,68 @@ export default function VentasScreen() {
               placeholderTextColor="#94A3B8"
             />
 
+            {/* SOLICITUDES PENDIENTES */}
+
             {solicitudesFiltradas.length === 0 ? (
               <Text style={styles.sinResultadosTexto}>
                 No hay solicitudes pendientes.
               </Text>
             ) : (
-              solicitudesFiltradas.map((solicitud) => (
-                <Pressable
-                  key={solicitud.id}
-                  style={[
-                    styles.solicitud,
-                    solicitudSeleccionadaId === solicitud.id &&
-                      styles.solicitudActiva,
-                  ]}
-                  onPress={() => {
-                    setSolicitudSeleccionadaId(solicitud.id);
-                    setPagoQRConfirmado(false);
-                  }}
-                >
-                  <Text style={styles.ventaPaciente}>
-                    {nombrePaciente(solicitud.pacienteId)}
-                  </Text>
+              solicitudesFiltradas.map(
+                (solicitud) => (
+                  <Pressable
+                    key={solicitud.id}
+                    style={[
+                      styles.solicitud,
 
-                  <Text style={styles.dato}>
-                    CI: {ciPaciente(solicitud.pacienteId)}
-                  </Text>
+                      solicitudSeleccionadaId ===
+                        solicitud.id &&
+                        styles.solicitudActiva,
+                    ]}
+                    onPress={() => {
+                      setSolicitudSeleccionadaId(
+                        solicitud.id
+                      );
 
-                  <Text style={styles.dato}>
-                    Solicitud: {solicitud.solicitudId}
-                  </Text>
+                      setPagoQRConfirmado(false);
+                    }}
+                  >
+                    <Text style={styles.ventaPaciente}>
+                      {nombrePaciente(
+                        solicitud.pacienteId
+                      )}
+                    </Text>
 
-                  <Text style={styles.ventaTotal}>
-                    Bs {dinero(solicitud.total)}
-                  </Text>
+                    <Text style={styles.dato}>
+                      CI:{" "}
+                      {ciPaciente(
+                        solicitud.pacienteId
+                      )}
+                    </Text>
 
-                  <Text style={styles.seleccionarTexto}>
-                    {solicitudSeleccionadaId === solicitud.id
-                      ? "✓ Seleccionada"
-                      : "Seleccionar"}
-                  </Text>
-                </Pressable>
-              ))
+                    <Text style={styles.dato}>
+                      Solicitud:{" "}
+                      {solicitud.solicitudId}
+                    </Text>
+
+                    <Text style={styles.ventaTotal}>
+                      Bs {dinero(solicitud.total)}
+                    </Text>
+
+                    <Text style={styles.seleccionarTexto}>
+                      {solicitudSeleccionadaId ===
+                      solicitud.id
+                        ? "✓ Seleccionada"
+                        : "Seleccionar"}
+                    </Text>
+                  </Pressable>
+                )
+              )
             )}
+
+            {/* ========================================
+                SOLICITUD SELECCIONADA
+            ======================================== */}
 
             {solicitudSeleccionada && (
               <View style={styles.detalleSolicitud}>
@@ -947,7 +1148,9 @@ export default function VentasScreen() {
                         Bs{" "}
                         {dinero(
                           numero(item.precio) *
-                            numero(item.cantidad || 1)
+                            numero(
+                              item.cantidad || 1
+                            )
                         )}
                       </Text>
                     </View>
@@ -956,7 +1159,9 @@ export default function VentasScreen() {
 
                 <Text style={styles.totalFinal}>
                   Total: Bs{" "}
-                  {dinero(solicitudSeleccionada.total)}
+                  {dinero(
+                    solicitudSeleccionada.total
+                  )}
                 </Text>
 
                 <Text style={styles.label}>
@@ -975,6 +1180,7 @@ export default function VentasScreen() {
                       key={metodo}
                       style={[
                         styles.metodo,
+
                         metodoPago === metodo &&
                           styles.metodoActivo,
                       ]}
@@ -986,6 +1192,7 @@ export default function VentasScreen() {
                       <Text
                         style={[
                           styles.metodoTexto,
+
                           metodoPago === metodo &&
                             styles.metodoTextoActivo,
                         ]}
@@ -996,26 +1203,33 @@ export default function VentasScreen() {
                   ))}
                 </View>
 
-                {/* ===================================== */}
-                {/* NUEVO: MOSTRAR QR DE COBRO */}
-                {/* ===================================== */}
+                {/* ====================================
+                    PAGO QR
+                ==================================== */}
 
                 {metodoPago === "qr" && (
                   <PagoQRMobile
                     key={`${usuario.laboratorioId}-${solicitudSeleccionada.id}`}
-                    laboratorioId={usuario.laboratorioId}
-                    total={numero(solicitudSeleccionada.total)}
-                    onConfirmar={setPagoQRConfirmado}
+                    laboratorioId={
+                      usuario.laboratorioId
+                    }
+                    total={numero(
+                      solicitudSeleccionada.total
+                    )}
+                    onConfirmar={
+                      setPagoQRConfirmado
+                    }
                   />
                 )}
 
-                {/* ===================================== */}
-                {/* BOTÓN REGISTRAR PAGO */}
-                {/* ===================================== */}
+                {/* ====================================
+                    REGISTRAR PAGO
+                ==================================== */}
 
                 <Pressable
                   style={[
                     styles.botonRegistrar,
+
                     (guardando ||
                       (metodoPago === "qr" &&
                         !pagoQRConfirmado)) &&
@@ -1029,7 +1243,9 @@ export default function VentasScreen() {
                   onPress={registrarVenta}
                 >
                   {guardando ? (
-                    <ActivityIndicator color="#FFFFFF" />
+                    <ActivityIndicator
+                      color="#FFFFFF"
+                    />
                   ) : (
                     <Text style={styles.botonBlanco}>
                       Registrar pago y generar orden
@@ -1040,8 +1256,9 @@ export default function VentasScreen() {
                 {metodoPago === "qr" &&
                   !pagoQRConfirmado && (
                     <Text style={styles.advertencia}>
-                      Debes verificar que el pago QR fue recibido
-                      antes de registrar la venta.
+                      Debes verificar que el pago QR
+                      fue recibido antes de registrar
+                      la venta.
                     </Text>
                   )}
               </View>
@@ -1049,9 +1266,9 @@ export default function VentasScreen() {
           </View>
         )}
 
-        {/* =========================================== */}
-        {/* HISTORIAL DE VENTAS */}
-        {/* =========================================== */}
+        {/* ==========================================
+            HISTORIAL DE VENTAS
+        ========================================== */}
 
         <View style={styles.tarjeta}>
           <Text style={styles.seccionTitulo}>
@@ -1059,9 +1276,12 @@ export default function VentasScreen() {
           </Text>
 
           <Text style={styles.descripcion}>
-            Filtra por fecha, paciente, nombre, apellido,
-            CI o usuario que realizó la operación.
+            Filtra por fecha, paciente, nombre,
+            apellido, CI o usuario que realizó
+            la operación.
           </Text>
+
+          {/* BUSCADOR */}
 
           <Text style={styles.label}>
             Buscar paciente por nombre, apellido o CI
@@ -1076,8 +1296,11 @@ export default function VentasScreen() {
           />
 
           <Text style={styles.resultados}>
-            Resultados encontrados: {ventasFiltradas.length}
+            Resultados encontrados:{" "}
+            {ventasFiltradas.length}
           </Text>
+
+          {/* FECHA DESDE */}
 
           <Text style={styles.label}>
             Desde (AAAA-MM-DD)
@@ -1092,6 +1315,8 @@ export default function VentasScreen() {
             keyboardType="numbers-and-punctuation"
             maxLength={10}
           />
+
+          {/* FECHA HASTA */}
 
           <Text style={styles.label}>
             Hasta (AAAA-MM-DD)
@@ -1110,9 +1335,12 @@ export default function VentasScreen() {
           {(!fechaValida(fechaDesde) ||
             !fechaValida(fechaHasta)) && (
             <Text style={styles.advertencia}>
-              Escribe las fechas con formato AAAA-MM-DD.
+              Escribe las fechas con formato
+              AAAA-MM-DD.
             </Text>
           )}
+
+          {/* FILTRO PACIENTE */}
 
           <Text style={styles.label}>
             Paciente
@@ -1120,7 +1348,9 @@ export default function VentasScreen() {
 
           <Pressable
             style={styles.selector}
-            onPress={() => setMostrarPacientes(true)}
+            onPress={() =>
+              setMostrarPacientes(true)
+            }
           >
             <Text style={styles.selectorTexto}>
               {pacienteFiltro
@@ -1128,8 +1358,12 @@ export default function VentasScreen() {
                 : "Todos los pacientes"}
             </Text>
 
-            <Text style={styles.selectorFlecha}>⌄</Text>
+            <Text style={styles.selectorFlecha}>
+              ⌄
+            </Text>
           </Pressable>
+
+          {/* FILTRO USUARIO */}
 
           <Text style={styles.label}>
             Usuario / UID
@@ -1143,6 +1377,8 @@ export default function VentasScreen() {
             placeholderTextColor="#94A3B8"
             autoCapitalize="none"
           />
+
+          {/* LIMPIAR FILTROS */}
 
           <Pressable
             style={styles.limpiarFiltros}
@@ -1159,7 +1395,9 @@ export default function VentasScreen() {
             </Text>
           </Pressable>
 
-          {/* LISTADO */}
+          {/* ========================================
+              LISTADO DE VENTAS
+          ======================================== */}
 
           {ventasFiltradas.length === 0 ? (
             <View style={styles.sinResultados}>
@@ -1169,10 +1407,15 @@ export default function VentasScreen() {
             </View>
           ) : (
             ventasFiltradas.map((venta) => (
-              <View key={venta.id} style={styles.venta}>
+              <View
+                key={venta.id}
+                style={styles.venta}
+              >
                 <View style={styles.ventaEncabezado}>
                   <Text style={styles.ventaPaciente}>
-                    {nombrePaciente(venta.pacienteId)}
+                    {nombrePaciente(
+                      venta.pacienteId
+                    )}
                   </Text>
 
                   <Text style={styles.ventaTotal}>
@@ -1181,31 +1424,44 @@ export default function VentasScreen() {
                 </View>
 
                 <Text style={styles.dato}>
-                  Fecha: {fechaVisible(venta.fecha)}
+                  Fecha:{" "}
+                  {fechaVisible(venta.fecha)}
                 </Text>
 
                 <Text style={styles.dato}>
-                  CI: {ciPaciente(venta.pacienteId)}
+                  CI:{" "}
+                  {ciPaciente(venta.pacienteId)}
                 </Text>
 
                 <Text style={styles.dato}>
-                  Método: {venta.metodoPago || "-"}
+                  Método:{" "}
+                  {venta.metodoPago || "-"}
                 </Text>
 
                 <Text style={styles.dato}>
-                  Orden: {venta.ordenId || "-"}
+                  Orden:{" "}
+                  {venta.ordenId || "-"}
                 </Text>
 
                 <Text style={styles.dato}>
-                  Usuario: {venta.usuarioId || "-"}
+                  Usuario:{" "}
+                  {venta.usuarioId || "-"}
                 </Text>
+
+                {/* ACCIONES */}
 
                 <View style={styles.acciones}>
                   <Pressable
                     style={styles.botonDetalle}
-                    onPress={() => setVentaDetalle(venta)}
+                    onPress={() =>
+                      setVentaDetalle(venta)
+                    }
                   >
-                    <Text style={styles.botonDetalleTexto}>
+                    <Text
+                      style={
+                        styles.botonDetalleTexto
+                      }
+                    >
                       Ver detalle
                     </Text>
                   </Pressable>
@@ -1213,14 +1469,21 @@ export default function VentasScreen() {
                   <Pressable
                     style={[
                       styles.botonAzul,
+
                       generandoPDF === venta.id &&
                         styles.deshabilitado,
                     ]}
-                    disabled={generandoPDF === venta.id}
-                    onPress={() => imprimirVenta(venta)}
+                    disabled={
+                      generandoPDF !== ""
+                    }
+                    onPress={() =>
+                      imprimirVenta(venta)
+                    }
                   >
                     {generandoPDF === venta.id ? (
-                      <ActivityIndicator color="#FFFFFF" />
+                      <ActivityIndicator
+                        color="#FFFFFF"
+                      />
                     ) : (
                       <Text style={styles.botonBlanco}>
                         Generar PDF
@@ -1234,15 +1497,17 @@ export default function VentasScreen() {
         </View>
       </ScrollView>
 
-      {/* =========================================== */}
-      {/* MODAL FILTRO PACIENTES */}
-      {/* =========================================== */}
+      {/* ==========================================
+          MODAL FILTRO PACIENTES
+      ========================================== */}
 
       <Modal
         visible={mostrarPacientes}
         transparent
         animationType="slide"
-        onRequestClose={() => setMostrarPacientes(false)}
+        onRequestClose={() =>
+          setMostrarPacientes(false)
+        }
       >
         <View style={styles.modalFondo}>
           <View style={styles.modalContenido}>
@@ -1250,7 +1515,11 @@ export default function VentasScreen() {
               Filtrar por paciente
             </Text>
 
-            <ScrollView style={{ maxHeight: 350 }}>
+            <ScrollView
+              style={{
+                maxHeight: 350,
+              }}
+            >
               <Pressable
                 style={styles.modalOpcion}
                 onPress={() => {
@@ -1258,7 +1527,9 @@ export default function VentasScreen() {
                   setMostrarPacientes(false);
                 }}
               >
-                <Text>Todos los pacientes</Text>
+                <Text>
+                  Todos los pacientes
+                </Text>
               </Pressable>
 
               {pacientes.map((paciente) => (
@@ -1266,12 +1537,16 @@ export default function VentasScreen() {
                   key={paciente.id}
                   style={styles.modalOpcion}
                   onPress={() => {
-                    setPacienteFiltro(paciente.pacienteId);
+                    setPacienteFiltro(
+                      paciente.pacienteId
+                    );
+
                     setMostrarPacientes(false);
                   }}
                 >
                   <Text>
-                    {paciente.nombres} {paciente.apellidos}
+                    {paciente.nombres}{" "}
+                    {paciente.apellidos}
                   </Text>
 
                   <Text style={styles.dato}>
@@ -1283,7 +1558,9 @@ export default function VentasScreen() {
 
             <Pressable
               style={styles.botonCerrar}
-              onPress={() => setMostrarPacientes(false)}
+              onPress={() =>
+                setMostrarPacientes(false)
+              }
             >
               <Text style={styles.botonBlanco}>
                 Cerrar
@@ -1293,15 +1570,17 @@ export default function VentasScreen() {
         </View>
       </Modal>
 
-      {/* =========================================== */}
-      {/* MODAL DETALLE VENTA */}
-      {/* =========================================== */}
+      {/* ==========================================
+          MODAL DE DETALLE DE VENTA
+      ========================================== */}
 
       <Modal
         visible={ventaDetalle !== null}
         transparent
         animationType="slide"
-        onRequestClose={() => setVentaDetalle(null)}
+        onRequestClose={() =>
+          setVentaDetalle(null)
+        }
       >
         <View style={styles.modalFondo}>
           <View style={styles.modalContenido}>
@@ -1310,49 +1589,71 @@ export default function VentasScreen() {
             </Text>
 
             {ventaDetalle && (
-              <ScrollView style={{ maxHeight: 420 }}>
+              <ScrollView
+                style={{
+                  maxHeight: 420,
+                }}
+              >
                 <Text style={styles.detalleTexto}>
-                  Venta: {ventaDetalle.ventaId}
+                  Venta:{" "}
+                  {ventaDetalle.ventaId}
                 </Text>
 
                 <Text style={styles.detalleTexto}>
                   Paciente:{" "}
-                  {nombrePaciente(ventaDetalle.pacienteId)}
+                  {nombrePaciente(
+                    ventaDetalle.pacienteId
+                  )}
                 </Text>
 
                 <Text style={styles.detalleTexto}>
-                  CI: {ciPaciente(ventaDetalle.pacienteId)}
+                  CI:{" "}
+                  {ciPaciente(
+                    ventaDetalle.pacienteId
+                  )}
                 </Text>
 
                 <Text style={styles.detalleTexto}>
-                  Fecha: {fechaVisible(ventaDetalle.fecha)}
+                  Fecha:{" "}
+                  {fechaVisible(
+                    ventaDetalle.fecha
+                  )}
                 </Text>
 
                 <Text style={styles.detalleTexto}>
-                  Método: {ventaDetalle.metodoPago}
+                  Método:{" "}
+                  {ventaDetalle.metodoPago}
                 </Text>
 
                 <Text style={styles.detalleTexto}>
-                  Solicitud: {ventaDetalle.solicitudId}
+                  Solicitud:{" "}
+                  {ventaDetalle.solicitudId}
                 </Text>
 
                 <Text style={styles.detalleTexto}>
-                  Orden: {ventaDetalle.ordenId || "-"}
+                  Orden:{" "}
+                  {ventaDetalle.ordenId || "-"}
                 </Text>
 
                 <Text style={styles.detalleTexto}>
-                  Usuario: {ventaDetalle.usuarioId || "-"}
+                  Usuario:{" "}
+                  {ventaDetalle.usuarioId || "-"}
                 </Text>
 
                 <Text style={styles.totalFinal}>
-                  Total: Bs {dinero(ventaDetalle.total)}
+                  Total: Bs{" "}
+                  {dinero(
+                    ventaDetalle.total
+                  )}
                 </Text>
               </ScrollView>
             )}
 
             <Pressable
               style={styles.botonCerrar}
-              onPress={() => setVentaDetalle(null)}
+              onPress={() =>
+                setVentaDetalle(null)
+              }
             >
               <Text style={styles.botonBlanco}>
                 Cerrar
