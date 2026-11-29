@@ -5,6 +5,7 @@ import {
   getDocs,
   query,
   where,
+  type DocumentData,
 } from "firebase/firestore";
 
 import { auth, db } from "../firebase/firebase";
@@ -66,30 +67,26 @@ export type InformeClinico = {
 };
 
 // =====================================================
-// UTILIDADES
+// FUNCIONES GENERALES
 // =====================================================
 
 function texto(valor: unknown): string {
-  if (valor === null || valor === undefined) {
+  if (
+    valor === null ||
+    valor === undefined ||
+    typeof valor === "object"
+  ) {
     return "";
   }
 
-  if (
-    typeof valor === "string" ||
-    typeof valor === "number" ||
-    typeof valor === "boolean"
-  ) {
-    return String(valor).trim();
-  }
-
-  return "";
+  return String(valor).trim();
 }
 
 function primero(...valores: unknown[]): string {
   for (const valor of valores) {
     const resultado = texto(valor);
 
-    if (resultado) {
+    if (resultado !== "") {
       return resultado;
     }
   }
@@ -133,20 +130,34 @@ function fecha(valor: any): string {
 }
 
 function fechaMilisegundos(valor: any): number {
-  if (!valor) return 0;
-
-  if (typeof valor.toMillis === "function") {
-    return valor.toMillis();
+  if (!valor) {
+    return 0;
   }
 
-  if (typeof valor.seconds === "number") {
-    return valor.seconds * 1000;
+  try {
+    if (typeof valor.toMillis === "function") {
+      return valor.toMillis();
+    }
+
+    if (typeof valor.toDate === "function") {
+      return valor.toDate().getTime();
+    }
+
+    if (typeof valor.seconds === "number") {
+      return valor.seconds * 1000;
+    }
+
+    const resultado = new Date(valor).getTime();
+
+    return Number.isNaN(resultado) ? 0 : resultado;
+  } catch {
+    return 0;
   }
-
-  const resultado = new Date(valor).getTime();
-
-  return Number.isNaN(resultado) ? 0 : resultado;
 }
+
+// =====================================================
+// ESTADO DEL RESULTADO
+// =====================================================
 
 function estadoValidado(datos: Registro): boolean {
   const estado = normalizar(
@@ -169,7 +180,37 @@ function estadoValidado(datos: Registro): boolean {
 }
 
 // =====================================================
-// RANGOS DE REFERENCIA
+// OBTENER VALOR DEL RESULTADO
+// =====================================================
+
+function obtenerValor(datos: Registro): string {
+  return primero(
+    datos.valorResultado,
+    datos.resultado,
+    datos.valor,
+    datos.valorRegistrado,
+    datos.resultadoFinal,
+    datos.valorObtenido,
+    datos.valorMedido,
+    datos.medicion
+  );
+}
+
+// =====================================================
+// OBTENER UNIDAD
+// =====================================================
+
+function obtenerUnidad(datos: Registro): string {
+  return primero(
+    datos.unidad,
+    datos.unidadMedida,
+    datos.unidades,
+    datos.unidadResultado
+  );
+}
+
+// =====================================================
+// OBTENER REFERENCIA
 // =====================================================
 
 function obtenerReferencia(datos: Registro): string {
@@ -186,7 +227,10 @@ function obtenerReferencia(datos: Registro): string {
   ];
 
   for (const campo of campos) {
-    if (campo === null || campo === undefined) {
+    if (
+      campo === null ||
+      campo === undefined
+    ) {
       continue;
     }
 
@@ -205,6 +249,17 @@ function obtenerReferencia(datos: Registro): string {
       typeof campo === "object" &&
       !Array.isArray(campo)
     ) {
+      const descripcion = primero(
+        campo.textoReferencia,
+        campo.texto,
+        campo.descripcion,
+        campo.referencia
+      );
+
+      if (descripcion) {
+        return descripcion;
+      }
+
       const minimo = primero(
         campo.minimo,
         campo.min,
@@ -223,15 +278,12 @@ function obtenerReferencia(datos: Registro): string {
         return `${minimo} - ${maximo}`;
       }
 
-      const descripcion = primero(
-        campo.texto,
-        campo.descripcion,
-        campo.valor,
-        campo.referencia
-      );
+      if (minimo) {
+        return `Desde ${minimo}`;
+      }
 
-      if (descripcion) {
-        return descripcion;
+      if (maximo) {
+        return `Hasta ${maximo}`;
       }
     }
   }
@@ -264,30 +316,8 @@ function obtenerReferencia(datos: Registro): string {
 }
 
 // =====================================================
-// VALORES CLÍNICOS
+// CONVERTIR PARÁMETRO
 // =====================================================
-
-function obtenerValor(datos: Registro): string {
-  return primero(
-    datos.valorResultado,
-    datos.resultado,
-    datos.valor,
-    datos.valorRegistrado,
-    datos.resultadoFinal,
-    datos.valorObtenido,
-    datos.valorMedido,
-    datos.medicion
-  );
-}
-
-function obtenerUnidad(datos: Registro): string {
-  return primero(
-    datos.unidad,
-    datos.unidadMedida,
-    datos.unidades,
-    datos.unidadResultado
-  );
-}
 
 function convertirParametro(
   datos: Registro,
@@ -307,7 +337,6 @@ function convertirParametro(
       datos.nombre,
       datos.parametro,
       datos.analito,
-      datos.descripcion,
       "Parámetro"
     ),
 
@@ -326,13 +355,18 @@ function convertirParametro(
   };
 }
 
+// =====================================================
+// CONVERTIR LISTAS DE PARÁMETROS
+// =====================================================
+
 function convertirColeccion(
   origen: unknown
 ): ParametroInforme[] {
   if (Array.isArray(origen)) {
     return origen.map((item, indice) => {
       const datos =
-        item && typeof item === "object"
+        item &&
+        typeof item === "object"
           ? item
           : { valor: item };
 
@@ -350,7 +384,8 @@ function convertirColeccion(
     return Object.entries(origen).map(
       ([id, item]) => {
         const datos =
-          item && typeof item === "object"
+          item &&
+          typeof item === "object"
             ? item
             : { valor: item };
 
@@ -363,7 +398,7 @@ function convertirColeccion(
 }
 
 // =====================================================
-// COMBINAR PARÁMETROS
+// COMBINAR PARÁMETROS SIN DUPLICADOS
 // =====================================================
 
 function combinarParametros(
@@ -408,8 +443,9 @@ function combinarParametros(
       id: configurado.id,
 
       nombre:
-        configurado.nombre ||
-        registrado.nombre,
+        configurado.nombre !== "Parámetro"
+          ? configurado.nombre
+          : registrado.nombre,
 
       valor:
         registrado.valor ||
@@ -435,11 +471,19 @@ function combinarParametros(
     }
 
     const existente = resultado.findIndex(
-      (parametro) =>
-        normalizar(parametro.id) ===
-          normalizar(registrado.id) ||
-        normalizar(parametro.nombre) ===
-          normalizar(registrado.nombre)
+      (parametro) => {
+        const idIgual =
+          normalizar(parametro.id) !== "" &&
+          normalizar(parametro.id) ===
+            normalizar(registrado.id);
+
+        const nombreIgual =
+          normalizar(parametro.nombre) !== "" &&
+          normalizar(parametro.nombre) ===
+            normalizar(registrado.nombre);
+
+        return idIgual || nombreIgual;
+      }
     );
 
     if (existente >= 0) {
@@ -473,7 +517,7 @@ function combinarParametros(
 }
 
 // =====================================================
-// OBTENER USUARIO
+// USUARIO Y LABORATORIO ACTUAL
 // =====================================================
 
 async function obtenerLaboratorioId(): Promise<string> {
@@ -481,7 +525,7 @@ async function obtenerLaboratorioId(): Promise<string> {
 
   if (!usuario) {
     throw new Error(
-      "Debes iniciar sesión."
+      "Debes iniciar sesión para consultar los informes."
     );
   }
 
@@ -491,15 +535,19 @@ async function obtenerLaboratorioId(): Promise<string> {
 
   if (!snapshot.exists()) {
     throw new Error(
-      "No se encontró el usuario."
+      "No se encontró tu usuario en Firestore."
     );
   }
 
   const datos = snapshot.data();
 
-  if (datos.activo === false) {
+  // La regla usuarioActivo() de Firestore
+  // exige explícitamente activo == true.
+
+  if (datos.activo !== true) {
     throw new Error(
-      "El usuario está desactivado."
+      "Tu usuario no tiene activo: true en Firestore. " +
+      "El administrador debe verificar el estado de tu cuenta."
     );
   }
 
@@ -509,7 +557,7 @@ async function obtenerLaboratorioId(): Promise<string> {
 
   if (!laboratorioId) {
     throw new Error(
-      "El usuario no tiene laboratorio asignado."
+      "Tu usuario no tiene laboratorio asignado."
     );
   }
 
@@ -517,7 +565,7 @@ async function obtenerLaboratorioId(): Promise<string> {
 }
 
 // =====================================================
-// OBTENER DOCUMENTOS
+// CONSULTAR DOCUMENTO OPCIONAL
 // =====================================================
 
 async function obtenerDocumento(
@@ -529,30 +577,44 @@ async function obtenerDocumento(
     return {};
   }
 
-  const snapshot = await getDoc(
-    doc(db, coleccionNombre, id)
-  );
+  try {
+    const snapshot = await getDoc(
+      doc(db, coleccionNombre, id)
+    );
 
-  if (!snapshot.exists()) {
+    if (!snapshot.exists()) {
+      return {};
+    }
+
+    const datos = snapshot.data();
+
+    // Nunca utilizar documentos de otro laboratorio.
+
+    if (
+      datos.laboratorioId &&
+      texto(datos.laboratorioId) !==
+        laboratorioId
+    ) {
+      console.warn(
+        `[INFORMES] Documento de otro laboratorio: ${coleccionNombre}/${id}`
+      );
+
+      return {};
+    }
+
+    return datos;
+  } catch (error: any) {
+    console.warn(
+      `[INFORMES] No se pudo consultar ${coleccionNombre}/${id}`,
+      error?.code || error?.message
+    );
+
     return {};
   }
-
-  const datos = snapshot.data();
-
-  if (
-    datos.laboratorioId &&
-    texto(datos.laboratorioId) !== laboratorioId
-  ) {
-    throw new Error(
-      `El documento de ${coleccionNombre} pertenece a otro laboratorio.`
-    );
-  }
-
-  return datos;
 }
 
 // =====================================================
-// LABORATORIO
+// INFORMACIÓN DEL LABORATORIO
 // =====================================================
 
 async function obtenerLaboratorio(
@@ -603,6 +665,7 @@ async function obtenerLaboratorio(
     direccion: primero(
       personalizacion.direccion,
       configuracion.direccion,
+      datos.direccionCompleta,
       datos.direccion,
       datos.ubicacion
     ),
@@ -625,7 +688,7 @@ async function obtenerLaboratorio(
 }
 
 // =====================================================
-// PACIENTE
+// INFORMACIÓN DEL PACIENTE
 // =====================================================
 
 async function obtenerPaciente(
@@ -637,12 +700,6 @@ async function obtenerPaciente(
     pacienteId,
     laboratorioId
   );
-
-  if (!Object.keys(datos).length) {
-    throw new Error(
-      "No se encontró el paciente."
-    );
-  }
 
   let edad = primero(
     datos.edad,
@@ -670,8 +727,10 @@ async function obtenerPaciente(
 
         if (
           diferenciaMes < 0 ||
-          (diferenciaMes === 0 &&
-            hoy.getDate() < nacimiento.getDate())
+          (
+            diferenciaMes === 0 &&
+            hoy.getDate() < nacimiento.getDate()
+          )
         ) {
           anios--;
         }
@@ -698,7 +757,8 @@ async function obtenerPaciente(
         texto(datos.apellido),
       ]
         .filter(Boolean)
-        .join(" ")
+        .join(" "),
+      "Paciente no identificado"
     ),
 
     ci: primero(
@@ -727,7 +787,7 @@ async function obtenerPaciente(
 }
 
 // =====================================================
-// OBTENER PARÁMETROS DEL ANÁLISIS
+// PARÁMETROS CONFIGURADOS DEL ANÁLISIS
 // =====================================================
 
 async function obtenerParametrosAnalisis(
@@ -746,7 +806,6 @@ async function obtenerParametrosAnalisis(
 
   const configurados: ParametroInforme[] = [];
 
-  // Parámetros integrados en el documento del análisis.
   const campos = [
     analisis.parametros,
     analisis.parametrosConfigurados,
@@ -759,30 +818,39 @@ async function obtenerParametrosAnalisis(
     );
   }
 
-  // Parámetros guardados como subcolección.
-  const snapshot = await getDocs(
-    collection(
-      db,
-      "analisis",
-      analisisId,
-      "parametros"
-    )
-  );
+  // Consulta complementaria.
+  // Si Firestore la rechaza, conservar lo que
+  // ya estaba guardado en el análisis.
 
-  snapshot.docs.forEach((documento) => {
-    const datos = documento.data();
+  try {
+    const snapshot = await getDocs(
+      collection(
+        db,
+        "analisis",
+        analisisId,
+        "parametros"
+      )
+    );
 
-    if (datos.activo !== false) {
-      configurados.push(
-        convertirParametro(
-          datos,
-          documento.id
-        )
-      );
-    }
-  });
+    snapshot.docs.forEach((documento) => {
+      const datos = documento.data();
 
-  // Eliminar duplicados conservando los datos completos.
+      if (datos.activo !== false) {
+        configurados.push(
+          convertirParametro(
+            datos,
+            documento.id
+          )
+        );
+      }
+    });
+  } catch (error: any) {
+    console.warn(
+      `[INFORMES] Parámetros del análisis ${analisisId} no disponibles:`,
+      error?.code || error?.message
+    );
+  }
+
   return combinarParametros(
     [],
     configurados
@@ -790,7 +858,7 @@ async function obtenerParametrosAnalisis(
 }
 
 // =====================================================
-// OBTENER PARÁMETROS DEL RESULTADO
+// VALORES REGISTRADOS DEL RESULTADO
 // =====================================================
 
 async function obtenerParametrosResultado(
@@ -813,24 +881,32 @@ async function obtenerParametrosResultado(
     );
   }
 
-  // Valores ingresados por el bioquímico.
-  const snapshot = await getDocs(
-    collection(
-      db,
-      "resultados",
-      resultadoId,
-      "valores"
-    )
-  );
+  // Leer valores guardados en la subcolección.
 
-  snapshot.docs.forEach((documento) => {
-    registrados.push(
-      convertirParametro(
-        documento.data(),
-        documento.id
+  try {
+    const snapshot = await getDocs(
+      collection(
+        db,
+        "resultados",
+        resultadoId,
+        "valores"
       )
     );
-  });
+
+    snapshot.docs.forEach((documento) => {
+      registrados.push(
+        convertirParametro(
+          documento.data(),
+          documento.id
+        )
+      );
+    });
+  } catch (error: any) {
+    console.warn(
+      `[INFORMES] Valores del resultado ${resultadoId} no disponibles:`,
+      error?.code || error?.message
+    );
+  }
 
   const configurados =
     await obtenerParametrosAnalisis(
@@ -845,46 +921,17 @@ async function obtenerParametrosResultado(
 }
 
 // =====================================================
-// OBTENER UN INFORME
+// CONSTRUIR INFORME
 // =====================================================
 
-export async function obtenerInformeFinalizado(
-  resultadoId: string
+async function construirInforme(
+  resultadoId: string,
+  datos: Registro,
+  laboratorioId: string
 ): Promise<InformeClinico> {
-  const laboratorioId =
-    await obtenerLaboratorioId();
-
-  if (!resultadoId) {
-    throw new Error(
-      "No se indicó el resultado."
-    );
-  }
-
-  const resultadoSnapshot = await getDoc(
-    doc(db, "resultados", resultadoId)
-  );
-
-  if (!resultadoSnapshot.exists()) {
-    throw new Error(
-      "No se encontró el resultado clínico."
-    );
-  }
-
-  const datos = resultadoSnapshot.data();
-
-  if (
-    texto(datos.laboratorioId) !== laboratorioId
-  ) {
-    throw new Error(
-      "El resultado pertenece a otro laboratorio."
-    );
-  }
-
-  if (!estadoValidado(datos)) {
-    throw new Error(
-      "El resultado todavía no está validado."
-    );
-  }
+  // Las consultas complementarias están protegidas.
+  // Un paciente, muestra o parámetro no accesible
+  // no debe impedir construir el resultado principal.
 
   const [
     laboratorio,
@@ -892,7 +939,7 @@ export async function obtenerInformeFinalizado(
     orden,
     muestra,
     analisis,
-    parametros,
+    parametrosRegistrados,
   ] = await Promise.all([
     obtenerLaboratorio(laboratorioId),
 
@@ -946,8 +993,14 @@ export async function obtenerInformeFinalizado(
     obtenerReferencia(analisis)
   );
 
-  // Agregar el resultado general cuando no existe
-  // como un parámetro con ese mismo resultado.
+  const parametros = [
+    ...parametrosRegistrados,
+  ];
+
+  // Agregar el resultado general únicamente
+  // cuando exista y no esté registrado
+  // como parámetro con el mismo nombre y valor.
+
   if (valorGeneral) {
     const existe = parametros.some(
       (parametro) =>
@@ -959,10 +1012,15 @@ export async function obtenerInformeFinalizado(
     if (!existe) {
       parametros.unshift({
         id: `general-${resultadoId}`,
+
         nombre: analisisNombre,
+
         valor: valorGeneral,
+
         unidad: unidadGeneral,
+
         referencia: referenciaGeneral,
+
         observacion: primero(
           datos.observacion,
           datos.observaciones
@@ -971,8 +1029,28 @@ export async function obtenerInformeFinalizado(
     }
   }
 
-  // Si un parámetro tiene el mismo nombre que
-  // el análisis, completar su referencia general.
+  // Si no existe ningún parámetro,
+  // mostrar el resultado general disponible.
+
+  if (parametros.length === 0) {
+    parametros.push({
+      id: `general-${resultadoId}`,
+
+      nombre: analisisNombre,
+
+      valor: valorGeneral,
+
+      unidad: unidadGeneral,
+
+      referencia: referenciaGeneral,
+
+      observacion: primero(
+        datos.observacion,
+        datos.observaciones
+      ),
+    });
+  }
+
   const parametrosCompletos = parametros.map(
     (parametro) => {
       if (
@@ -1001,46 +1079,62 @@ export async function obtenerInformeFinalizado(
 
     laboratorioId,
 
-    laboratorioNombre:
+    laboratorioNombre: primero(
       laboratorio.nombre,
+      "Laboratorio Clínico"
+    ),
 
-    laboratorioLogo:
-      laboratorio.logo,
+    laboratorioLogo: texto(
+      laboratorio.logo
+    ),
 
-    laboratorioDireccion:
-      laboratorio.direccion,
+    laboratorioDireccion: texto(
+      laboratorio.direccion
+    ),
 
-    laboratorioTelefono:
-      laboratorio.telefono,
+    laboratorioTelefono: texto(
+      laboratorio.telefono
+    ),
 
-    laboratorioCorreo:
-      laboratorio.correo,
+    laboratorioCorreo: texto(
+      laboratorio.correo
+    ),
 
-    pacienteId:
-      texto(datos.pacienteId),
+    pacienteId: texto(
+      datos.pacienteId
+    ),
 
-    pacienteNombre:
-      paciente.nombre,
+    pacienteNombre: primero(
+      datos.pacienteNombre,
+      paciente.nombre
+    ),
 
-    pacienteCI:
-      paciente.ci,
+    pacienteCI: primero(
+      datos.pacienteCI,
+      paciente.ci
+    ),
 
-    pacienteEdad:
-      paciente.edad,
+    pacienteEdad: texto(
+      paciente.edad
+    ),
 
-    pacienteSexo:
-      paciente.sexo,
+    pacienteSexo: texto(
+      paciente.sexo
+    ),
 
-    pacienteCorreo:
-      paciente.correo,
+    pacienteCorreo: texto(
+      paciente.correo
+    ),
 
-    analisisId:
-      texto(datos.analisisId),
+    analisisId: texto(
+      datos.analisisId
+    ),
 
     analisisNombre,
 
-    ordenId:
-      texto(datos.ordenId),
+    ordenId: texto(
+      datos.ordenId
+    ),
 
     numeroOrden: primero(
       orden.numeroOrden,
@@ -1049,8 +1143,9 @@ export async function obtenerInformeFinalizado(
       datos.ordenId
     ),
 
-    muestraId:
-      texto(datos.muestraId),
+    muestraId: texto(
+      datos.muestraId
+    ),
 
     numeroMuestra: primero(
       muestra.numeroMuestra,
@@ -1072,14 +1167,11 @@ export async function obtenerInformeFinalizado(
       datos.fechaToma
     ),
 
-    valorResultado:
-      valorGeneral,
+    valorResultado: valorGeneral,
 
-    unidad:
-      unidadGeneral,
+    unidad: unidadGeneral,
 
-    referencia:
-      referenciaGeneral,
+    referencia: referenciaGeneral,
 
     observaciones: primero(
       datos.observaciones,
@@ -1113,7 +1205,61 @@ export async function obtenerInformeFinalizado(
 }
 
 // =====================================================
-// INFORMES POR ORDEN
+// OBTENER INFORME INDIVIDUAL
+// =====================================================
+
+export async function obtenerInformeFinalizado(
+  resultadoId: string
+): Promise<InformeClinico> {
+  const laboratorioId =
+    await obtenerLaboratorioId();
+
+  if (!resultadoId) {
+    throw new Error(
+      "No se indicó el resultado."
+    );
+  }
+
+  const snapshot = await getDoc(
+    doc(
+      db,
+      "resultados",
+      resultadoId
+    )
+  );
+
+  if (!snapshot.exists()) {
+    throw new Error(
+      "No se encontró el resultado clínico."
+    );
+  }
+
+  const datos = snapshot.data();
+
+  if (
+    texto(datos.laboratorioId) !==
+    laboratorioId
+  ) {
+    throw new Error(
+      "El resultado pertenece a otro laboratorio."
+    );
+  }
+
+  if (!estadoValidado(datos)) {
+    throw new Error(
+      "El resultado todavía no está validado."
+    );
+  }
+
+  return construirInforme(
+    snapshot.id,
+    datos,
+    laboratorioId
+  );
+}
+
+// =====================================================
+// OBTENER INFORMES POR ORDEN
 // =====================================================
 
 export async function obtenerInformesPorOrden(
@@ -1128,24 +1274,60 @@ export async function obtenerInformesPorOrden(
     );
   }
 
+  // Solo una condición de consulta.
+  // El filtrado por orden se realiza después,
+  // evitando la necesidad de un índice compuesto.
+
   const snapshot = await getDocs(
     query(
       collection(db, "resultados"),
-      where("laboratorioId", "==", laboratorioId),
-      where("ordenId", "==", ordenId)
+      where(
+        "laboratorioId",
+        "==",
+        laboratorioId
+      )
     )
   );
 
   const documentos = snapshot.docs.filter(
-    (documento) =>
-      estadoValidado(documento.data())
+    (documento) => {
+      const datos = documento.data();
+
+      return (
+        texto(datos.ordenId) === ordenId &&
+        estadoValidado(datos)
+      );
+    }
   );
 
-  return Promise.all(
+  // A diferencia del código anterior,
+  // una consulta individual no interrumpe
+  // automáticamente todas las demás.
+
+  const procesados = await Promise.allSettled(
     documentos.map((documento) =>
-      obtenerInformeFinalizado(documento.id)
+      construirInforme(
+        documento.id,
+        documento.data(),
+        laboratorioId
+      )
     )
   );
+
+  const informes: InformeClinico[] = [];
+
+  procesados.forEach((resultado, indice) => {
+    if (resultado.status === "fulfilled") {
+      informes.push(resultado.value);
+    } else {
+      console.warn(
+        `[INFORMES] No se pudo completar ${documentos[indice].id}:`,
+        resultado.reason
+      );
+    }
+  });
+
+  return informes;
 }
 
 // =====================================================
@@ -1157,12 +1339,35 @@ export async function listarInformesFinalizados():
   const laboratorioId =
     await obtenerLaboratorioId();
 
-  const snapshot = await getDocs(
-    query(
-      collection(db, "resultados"),
-      where("laboratorioId", "==", laboratorioId)
-    )
-  );
+  // CONSULTA PRINCIPAL
+  //
+  // Debe estar autorizada por las reglas de
+  // Firestore del laboratorio correspondiente.
+  //
+  // No se omite esta comprobación de seguridad.
+
+  let snapshot;
+
+  try {
+    snapshot = await getDocs(
+      query(
+        collection(db, "resultados"),
+        where(
+          "laboratorioId",
+          "==",
+          laboratorioId
+        )
+      )
+    );
+  } catch (error: any) {
+    console.error(
+      "[INFORMES] Falló la consulta principal:",
+      error?.code,
+      error?.message
+    );
+
+    throw error;
+  }
 
   const documentos = snapshot.docs
     .filter((documento) =>
@@ -1182,9 +1387,41 @@ export async function listarInformesFinalizados():
       return fechaB - fechaA;
     });
 
-  return Promise.all(
+  // Procesar todos los informes sin dejar que
+  // un error individual descarte el resto.
+
+  const procesados = await Promise.allSettled(
     documentos.map((documento) =>
-      obtenerInformeFinalizado(documento.id)
+      construirInforme(
+        documento.id,
+        documento.data(),
+        laboratorioId
+      )
     )
   );
+
+  const informes: InformeClinico[] = [];
+
+  procesados.forEach((resultado, indice) => {
+    if (resultado.status === "fulfilled") {
+      informes.push(resultado.value);
+    } else {
+      console.warn(
+        `[INFORMES] No se pudo completar el resultado ${documentos[indice].id}:`,
+        resultado.reason
+      );
+    }
+  });
+
+  console.log(
+    "[INFORMES] Resultados validados encontrados:",
+    documentos.length
+  );
+
+  console.log(
+    "[INFORMES] Informes cargados correctamente:",
+    informes.length
+  );
+
+  return informes;
 }

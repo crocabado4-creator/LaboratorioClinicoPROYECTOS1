@@ -14,16 +14,24 @@ import type {
   ParametroInforme,
 } from "./informeResultadosService";
 
-// =====================================================
+// ======================================================
 // UTILIDADES
-// =====================================================
+// ======================================================
 
 function texto(valor: unknown): string {
-  return String(valor ?? "").trim();
+  if (
+    valor === null ||
+    valor === undefined ||
+    typeof valor === "object"
+  ) {
+    return "";
+  }
+
+  return String(valor).trim();
 }
 
-function escapar(valor: unknown): string {
-  return texto(valor)
+function mostrar(valor: unknown): string {
+  return texto(valor || "-")
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
@@ -31,28 +39,24 @@ function escapar(valor: unknown): string {
     .replace(/'/g, "&#39;");
 }
 
-function mostrar(valor: unknown): string {
-  return escapar(texto(valor) || "-");
-}
+function estadoValido(informe: InformeClinico): boolean {
+  const estado = texto(informe.estado)
+    .toLowerCase()
+    .trim();
 
-function estaValidado(
-  informe: InformeClinico
-): boolean {
   return [
     "validado",
     "finalizado",
     "completado",
     "entregado",
-  ].includes(
-    texto(informe.estado).toLowerCase()
-  );
+  ].includes(estado);
 }
 
-// =====================================================
-// RESOLVER LOGOTIPO
-// =====================================================
+// ======================================================
+// LOGO DEL LABORATORIO
+// ======================================================
 
-async function resolverLogo(
+async function obtenerLogo(
   logoOriginal: string
 ): Promise<string> {
   const logo = texto(logoOriginal);
@@ -62,200 +66,85 @@ async function resolverLogo(
   }
 
   if (
-    logo.startsWith("data:image/")
-  ) {
-    return logo;
-  }
-
-  if (
-    logo.startsWith("gs://")
-  ) {
-    try {
-      const storage = getStorage();
-
-      return await getDownloadURL(
-        ref(storage, logo)
-      );
-    } catch (error) {
-      console.warn(
-        "No se pudo obtener el logo de Firebase Storage:",
-        error
-      );
-
-      return "";
-    }
-  }
-
-  if (
+    logo.startsWith("data:image/") ||
     /^https?:\/\//i.test(logo)
   ) {
     return logo;
   }
 
-  // Ruta relativa dentro de Firebase Storage.
   try {
     const storage = getStorage();
 
     return await getDownloadURL(
       ref(storage, logo)
     );
-  } catch {
+  } catch (error) {
+    console.warn(
+      "No se pudo obtener el logo:",
+      error
+    );
+
     return "";
   }
 }
 
-async function convertirLogoBase64(
-  logoOriginal: string
-): Promise<string> {
-  const url = await resolverLogo(
-    logoOriginal
-  );
-
-  if (!url) {
-    return "";
-  }
-
-  if (
-    url.startsWith("data:image/")
-  ) {
-    return url;
-  }
-
-  try {
-    const respuesta = await fetch(url);
-
-    if (!respuesta.ok) {
-      return url;
-    }
-
-    const blob = await respuesta.blob();
-
-    // En Web se puede utilizar FileReader.
-    if (Platform.OS === "web") {
-      return await new Promise<string>(
-        (resolve) => {
-          const lector = new FileReader();
-
-          lector.onload = () => {
-            resolve(
-              String(lector.result || url)
-            );
-          };
-
-          lector.onerror = () => {
-            resolve(url);
-          };
-
-          lector.readAsDataURL(blob);
-        }
-      );
-    }
-
-    // En Mobile, expo-print puede utilizar
-    // URLs HTTPS, aunque Base64 es más fiable.
-    // Se conserva la URL si no existe una
-    // conversión compatible disponible.
-    return url;
-  } catch {
-    return url;
-  }
-}
-
-function crearLogo(
-  logo: string
-): string {
-  if (!logo) {
-    return "";
-  }
-
-  return `
-    <div class="logo">
-      <img
-        src="${escapar(logo)}"
-        alt="Logo del laboratorio"
-      />
-    </div>
-  `;
-}
-
-// =====================================================
-// PARÁMETROS
-// =====================================================
+// ======================================================
+// OBTENER PARÁMETROS
+// ======================================================
 
 function obtenerParametros(
   informe: InformeClinico
 ): ParametroInforme[] {
-  const parametros = Array.isArray(
-    informe.parametros
-  )
-    ? [...informe.parametros]
-    : [];
-
   if (
-    parametros.length === 0 &&
-    texto(informe.valorResultado)
+    Array.isArray(informe.parametros) &&
+    informe.parametros.length > 0
   ) {
-    parametros.push({
-      id: `general-${informe.id}`,
-
-      nombre: informe.analisisNombre,
-
-      valor: informe.valorResultado,
-
-      unidad: informe.unidad,
-
-      referencia: informe.referencia,
-
-      observacion:
-        informe.observaciones,
-    });
+    return informe.parametros;
   }
 
-  return parametros;
+  return [
+    {
+      id: `general-${informe.id}`,
+      nombre: informe.analisisNombre,
+      valor: informe.valorResultado,
+      unidad: informe.unidad,
+      referencia: informe.referencia,
+      observacion: informe.observaciones,
+    },
+  ];
 }
 
-function crearFilas(
-  informe: InformeClinico
+// ======================================================
+// GENERAR FILAS
+// ======================================================
+
+function generarFilas(
+  parametros: ParametroInforme[]
 ): string {
-  const parametros = obtenerParametros(
-    informe
-  );
-
-  if (!parametros.length) {
-    return `
-      <tr>
-        <td colspan="5" class="sin-datos">
-          Sin parámetros registrados.
-        </td>
-      </tr>
-    `;
-  }
-
   return parametros
     .map((parametro) => {
-      const valor =
-        texto(parametro.valor) ||
-        "Sin resultado registrado";
-
       return `
         <tr>
-          <td>
+          <td class="nombre-parametro">
             ${mostrar(parametro.nombre)}
           </td>
 
           <td class="resultado">
-            ${escapar(valor)}
+            ${mostrar(
+              parametro.valor ||
+              "Sin resultado registrado"
+            )}
           </td>
 
-          <td class="centro">
+          <td class="centrado">
             ${mostrar(parametro.unidad)}
           </td>
 
-          <td class="centro">
+          <td class="centrado">
             ${mostrar(parametro.referencia)}
           </td>
 
-          <td class="centro">
+          <td>
             ${mostrar(parametro.observacion)}
           </td>
         </tr>
@@ -264,95 +153,121 @@ function crearFilas(
     .join("");
 }
 
-// =====================================================
-// ANÁLISIS
-// =====================================================
+// ======================================================
+// GENERAR ANÁLISIS
+// ======================================================
 
-function crearAnalisis(
-  informe: InformeClinico
+function generarAnalisis(
+  informe: InformeClinico,
+  indice: number
 ): string {
+  const parametros = obtenerParametros(informe);
+
   return `
     <section class="analisis">
 
-      <div class="titulo-seccion">
-        ${mostrar(
-          informe.analisisNombre.toUpperCase()
-        )}
+      <div class="analisis-encabezado">
+        <span class="numero">
+          ${String(indice + 1).padStart(2, "0")}
+        </span>
+
+        <span class="analisis-nombre">
+          ${mostrar(informe.analisisNombre)}
+        </span>
       </div>
 
-      <table class="tabla-muestra">
-        <tr>
-          <td>
-            Muestra:
-            ${mostrar(informe.tipoMuestra)}
-          </td>
-
-          <td>
-            N.º:
-            ${mostrar(informe.numeroMuestra)}
-          </td>
-
-          <td>
-            Fecha:
-            ${mostrar(informe.fechaToma)}
-          </td>
-        </tr>
-      </table>
-
       <table class="tabla-resultados">
+
         <thead>
           <tr>
             <th>PARÁMETRO</th>
             <th>RESULTADO</th>
             <th>UNIDAD</th>
             <th>REFERENCIA</th>
-            <th>OBS.</th>
+            <th>OBSERVACIÓN</th>
           </tr>
         </thead>
 
         <tbody>
-          ${crearFilas(informe)}
+          ${generarFilas(parametros)}
         </tbody>
+
       </table>
 
-      <div class="observaciones">
-        <strong>
-          OBSERVACIONES:
-        </strong>
-
-        <p>
-          ${mostrar(informe.observaciones)}
-        </p>
-      </div>
-
       <div class="validacion">
-        <span>
+        <strong>RESULTADO VALIDADO</strong>
+
+        <div>
           Validado por:
           ${mostrar(informe.validadoPorNombre)}
-        </span>
+        </div>
 
-        <span>
+        <div class="validacion-fecha">
           Fecha:
           ${mostrar(informe.fechaValidacion)}
-        </span>
+        </div>
       </div>
 
     </section>
   `;
 }
 
-// =====================================================
-// HTML COMPLETO
-// =====================================================
+// ======================================================
+// CONSTRUIR HTML DEL INFORME
+// ======================================================
 
 function crearHTML(
   informes: InformeClinico[],
-  logo: string
+  logo: string,
+  mostrarBoton: boolean
 ): string {
   const principal = informes[0];
 
-  const fechaImpresion =
-    new Date().toLocaleString("es-BO");
+  const fechaEmision = new Date().toLocaleString(
+    "es-BO"
+  );
+
+  const logoHTML = logo
+    ? `
+      <img
+        src="${mostrar(logo)}"
+        class="logo"
+        alt="Logo del laboratorio"
+      />
+    `
+    : `
+      <div class="logo-defecto">+</div>
+    `;
+
+  const analisisHTML = informes
+    .map((informe, indice) =>
+      generarAnalisis(informe, indice)
+    )
+    .join("");
+
+  const barraHerramientas = mostrarBoton
+    ? `
+      <div class="herramientas">
+
+        <div class="herramientas-info">
+          <strong>Informe clínico</strong>
+
+          <span>
+            Documento preparado para imprimir o guardar.
+          </span>
+        </div>
+
+        <button
+          type="button"
+          onclick="window.print()"
+          class="boton-imprimir"
+        >
+          Guardar PDF / Imprimir
+        </button>
+
+      </div>
+    `
+    : "";
 
   return `
 <!DOCTYPE html>
@@ -364,153 +279,357 @@ function crearHTML(
 
 <meta
   name="viewport"
-  content="width=device-width, initial-scale=1"
+  content="width=device-width, initial-scale=1.0"
 />
+
+<title>Informe de resultados clínicos</title>
 
 <style>
 
+/* ==================================================
+   CONFIGURACIÓN DE IMPRESIÓN
+================================================== */
+
 @page {
   size: A4;
-  margin: 12mm 13mm 16mm 13mm;
+  margin: 0;
 }
 
 * {
   box-sizing: border-box;
 }
 
-html,
-body {
+html {
   margin: 0;
   padding: 0;
 }
 
 body {
-  font-family: Arial, Helvetica, sans-serif;
-  color: #334155;
-  background: #ffffff;
-  font-size: 10px;
-  line-height: 1.45;
+  margin: 0;
+  padding: 0;
+
+  background: #e5e7eb;
+  color: #183153;
+
+  font-family:
+    Arial,
+    Helvetica,
+    sans-serif;
+
+  font-size: 11px;
 
   -webkit-print-color-adjust: exact;
   print-color-adjust: exact;
 }
 
-.barra-superior {
-  background: #2563eb;
-  height: 10px;
-  margin-bottom: 14px;
+/* ==================================================
+   HERRAMIENTAS WEB
+================================================== */
+
+.herramientas {
+  width: 210mm;
+  max-width: 100%;
+
+  margin: 20px auto;
+
+  padding: 15px 20px;
+
+  background: #ffffff;
+
+  border-radius: 10px;
+
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+
+  gap: 15px;
+
+  box-shadow:
+    0 3px 12px rgba(0,0,0,0.08);
 }
+
+.herramientas-info {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.herramientas-info strong {
+  color: #19385f;
+  font-size: 14px;
+}
+
+.herramientas-info span {
+  color: #64748b;
+  font-size: 11px;
+}
+
+.boton-imprimir {
+  background: #2563eb;
+  color: #ffffff;
+
+  border: none;
+  border-radius: 8px;
+
+  padding: 13px 20px;
+
+  font-size: 13px;
+  font-weight: bold;
+
+  cursor: pointer;
+}
+
+.boton-imprimir:hover {
+  background: #1d4ed8;
+}
+
+/* ==================================================
+   PÁGINA A4
+================================================== */
+
+.pagina {
+  width: 210mm;
+  min-height: 297mm;
+
+  margin: 20px auto;
+
+  background: #ffffff;
+
+  box-shadow:
+    0 5px 20px rgba(0,0,0,0.12);
+}
+
+/* ==================================================
+   ENCABEZADO
+================================================== */
 
 .encabezado {
-  background: #f5f7fa;
-  border: 1px solid #dce5f0;
-  padding: 14px 20px;
-  min-height: 112px;
+  background: #2563eb;
+  color: #ffffff;
+
+  padding: 35px 55px;
 }
 
-.tabla-encabezado {
+.encabezado-tabla {
   width: 100%;
   border-collapse: collapse;
 }
 
-.tabla-encabezado td {
-  border: none;
+.encabezado-tabla td {
   vertical-align: middle;
 }
 
-.celda-logo {
-  width: 120px;
+.logo-celda {
+  width: 95px;
 }
 
 .logo {
-  width: 95px;
-  height: 95px;
-  text-align: center;
-}
+  width: 70px;
+  height: 70px;
 
-.logo img {
-  max-width: 95px;
-  max-height: 95px;
   object-fit: contain;
+
+  background: #ffffff;
+
+  border-radius: 12px;
 }
 
-.nombre-laboratorio {
+.logo-defecto {
+  width: 70px;
+  height: 70px;
+
+  line-height: 70px;
+
+  text-align: center;
+
+  background: #ffffff;
   color: #2563eb;
-  font-size: 18px;
+
+  font-size: 55px;
   font-weight: bold;
-  margin-bottom: 7px;
+
+  border-radius: 12px;
 }
 
-.dato-laboratorio {
+.laboratorio-nombre {
+  font-size: 22px;
+  font-weight: bold;
+}
+
+.laboratorio-subtitulo {
   font-size: 10px;
-  color: #475569;
-  line-height: 1.6;
+
+  margin-top: 8px;
+
+  letter-spacing: 0.5px;
+}
+
+.barra-celeste {
+  height: 7px;
+  background: #0ea5e9;
+}
+
+/* ==================================================
+   CONTENIDO
+================================================== */
+
+.contenido {
+  padding: 32px 55px 45px;
 }
 
 .titulo-principal {
-  background: #2563eb;
-  color: white;
-  border-radius: 7px;
-  text-align: center;
+  font-size: 21px;
+  font-weight: bold;
+
+  color: #2563eb;
+}
+
+.descripcion {
+  color: #64748b;
+
+  font-size: 11px;
+
+  margin-top: 7px;
+
+  padding-bottom: 15px;
+
+  border-bottom:
+    1px solid #dce5ef;
+}
+
+/* ==================================================
+   INFORMACIÓN DEL LABORATORIO
+================================================== */
+
+.datos-laboratorio {
+  background: #f4f7fb;
+
+  padding: 19px 22px;
+
+  margin-top: 24px;
+
+  border-radius: 12px;
+
+  color: #64748b;
+
+  line-height: 1.9;
+}
+
+/* ==================================================
+   TÍTULOS DE SECCIÓN
+================================================== */
+
+.titulo-seccion {
+  margin-top: 26px;
+  margin-bottom: 18px;
+
+  padding: 8px 15px;
+
+  color: #2563eb;
+
   font-size: 15px;
   font-weight: bold;
-  padding: 13px;
-  margin: 12px 0 17px;
+
+  border-left:
+    10px solid #2563eb;
+
+  page-break-after: avoid;
 }
 
-table {
+/* ==================================================
+   INFORMACIÓN DEL PACIENTE
+================================================== */
+
+.tabla-paciente {
   width: 100%;
-  border-collapse: collapse;
+
+  border-collapse: separate;
+  border-spacing: 0;
+
+  background: #f4f7fb;
+
+  border: 1px solid #dce5ef;
+
+  border-radius: 12px;
 }
 
-.tabla-datos {
-  table-layout: fixed;
-}
+.tabla-paciente td {
+  width: 50%;
 
-.tabla-datos td {
-  border: 1px solid #dce5f0;
-  padding: 9px;
-  font-size: 10px;
-  overflow-wrap: anywhere;
+  padding: 18px 22px;
+
+  vertical-align: top;
 }
 
 .etiqueta {
-  background: #eef1f7;
-  color: #263445;
+  color: #64748b;
+
+  font-size: 9px;
   font-weight: bold;
+
+  margin-bottom: 8px;
 }
 
 .valor {
-  background: white;
+  color: #17243d;
+
+  font-size: 12px;
+  font-weight: bold;
 }
 
-.titulo-seccion {
-  background: #eaf2f8;
-  border-left: 8px solid #2563eb;
-  border-radius: 0 5px 5px 0;
+/* ==================================================
+   ANÁLISIS
+================================================== */
+
+.analisis {
+  margin-bottom: 28px;
+}
+
+.analisis-encabezado {
+  background: #edf2ff;
+
+  border: 1px solid #dce5ef;
+
+  border-radius: 11px;
+
+  padding: 12px 15px;
+
   color: #2563eb;
-  font-size: 11px;
+
+  font-size: 14px;
   font-weight: bold;
-  padding: 11px 13px;
-  margin-top: 20px;
-  margin-bottom: 12px;
+
+  margin-bottom: 10px;
 
   page-break-after: avoid;
-  break-after: avoid;
 }
 
-.tabla-muestra {
-  margin: 9px 0;
+.numero {
+  display: inline-block;
+
+  background: #2563eb;
+  color: #ffffff;
+
+  padding: 10px 15px;
+
+  border-radius: 8px;
+
+  margin-right: 15px;
 }
 
-.tabla-muestra td {
-  width: 33.33%;
-  padding: 8px;
-  color: #64748b;
-  font-size: 9px;
+.analisis-nombre {
+  font-size: 14px;
 }
+
+/* ==================================================
+   TABLA DE RESULTADOS
+================================================== */
 
 .tabla-resultados {
+  width: 100%;
+
+  border-collapse: collapse;
+
   table-layout: fixed;
 }
 
@@ -521,17 +640,43 @@ table {
 .tabla-resultados th {
   background: #2563eb;
   color: #ffffff;
-  border: 1px solid #dce5f0;
-  padding: 11px 6px;
+
+  padding: 11px 7px;
+
+  border: 1px solid #dce5ef;
+
   font-size: 9px;
-  text-align: center;
+  text-align: left;
 }
 
 .tabla-resultados td {
-  border: 1px solid #dce5f0;
-  padding: 10px 7px;
+  padding: 11px 7px;
+
+  border: 1px solid #e2e8f0;
+
   font-size: 10px;
+
   overflow-wrap: anywhere;
+}
+
+.tabla-resultados th:nth-child(1) {
+  width: 25%;
+}
+
+.tabla-resultados th:nth-child(2) {
+  width: 15%;
+}
+
+.tabla-resultados th:nth-child(3) {
+  width: 12%;
+}
+
+.tabla-resultados th:nth-child(4) {
+  width: 20%;
+}
+
+.tabla-resultados th:nth-child(5) {
+  width: 28%;
 }
 
 .tabla-resultados tbody tr:nth-child(odd) {
@@ -540,27 +685,10 @@ table {
 
 .tabla-resultados tr {
   page-break-inside: avoid;
-  break-inside: avoid;
 }
 
-.tabla-resultados th:nth-child(1) {
-  width: 30%;
-}
-
-.tabla-resultados th:nth-child(2) {
-  width: 17%;
-}
-
-.tabla-resultados th:nth-child(3) {
-  width: 13%;
-}
-
-.tabla-resultados th:nth-child(4) {
-  width: 23%;
-}
-
-.tabla-resultados th:nth-child(5) {
-  width: 17%;
+.nombre-parametro {
+  font-weight: bold;
 }
 
 .resultado {
@@ -568,91 +696,151 @@ table {
   font-weight: bold;
 }
 
-.centro {
+.centrado {
   text-align: center;
 }
 
-.sin-datos {
-  text-align: center;
-  color: #64748b;
-}
-
-.observaciones {
-  margin-top: 14px;
-  margin-bottom: 30px;
-}
-
-.observaciones strong {
-  color: #2563eb;
-  font-size: 10px;
-}
-
-.observaciones p {
-  color: #475569;
-  margin-top: 5px;
-}
+/* ==================================================
+   VALIDACIÓN
+================================================== */
 
 .validacion {
-  border-top: 1px solid #dce5f0;
-  padding-top: 12px;
-  margin-top: 15px;
+  background: #dcfce7;
 
-  display: flex;
-  justify-content: space-between;
-  gap: 20px;
+  border-radius: 11px;
 
-  color: #64748b;
-  font-size: 9px;
+  padding: 16px 20px;
+
+  margin-top: 18px;
+
+  line-height: 1.8;
+
+  page-break-inside: avoid;
 }
 
-.fin-informe {
-  border-top: 2px solid #2563eb;
-  margin-top: 42px;
-  padding-top: 18px;
-  text-align: center;
-  color: #2563eb;
-  font-weight: bold;
+.validacion strong {
+  display: block;
+
+  color: #16a34a;
+
+  margin-bottom: 5px;
+}
+
+.validacion-fecha {
+  color: #64748b;
+}
+
+/* ==================================================
+   NOTA FINAL
+================================================== */
+
+.nota-final {
+  color: #64748b;
+
   font-size: 10px;
+  font-style: italic;
+
+  line-height: 1.6;
+
+  margin-top: 35px;
 }
 
-.mensaje-final {
-  text-align: center;
-  color: #64748b;
-  font-size: 9px;
-  margin-top: 9px;
-}
+/* ==================================================
+   PIE DE PÁGINA
+================================================== */
 
 .pie {
-  border-top: 1px solid #dce5f0;
-  margin-top: 65px;
-  padding-top: 11px;
+  margin-top: 75px;
 
-  display: flex;
-  justify-content: space-between;
+  padding-top: 13px;
+
+  border-top:
+    1px solid #dce5ef;
 
   color: #64748b;
+
   font-size: 9px;
 }
 
-.pie-final {
-  text-align: center;
-  color: #94a3b8;
-  font-size: 8px;
-  margin-top: 7px;
+.pie-tabla {
+  width: 100%;
+  border-collapse: collapse;
 }
 
+.pie-tabla td {
+  width: 50%;
+}
+
+.pie strong {
+  display: block;
+
+  color: #2563eb;
+
+  margin-bottom: 7px;
+}
+
+.pie-derecha {
+  text-align: right;
+}
+
+/* ==================================================
+   RESPONSIVE
+================================================== */
+
+@media screen and (max-width: 850px) {
+
+  .pagina {
+    width: 100%;
+    min-height: auto;
+    margin: 0;
+  }
+
+  .herramientas {
+    width: 100%;
+    margin: 0 0 12px;
+    border-radius: 0;
+  }
+
+}
+
+/* ==================================================
+   IMPRESIÓN
+================================================== */
+
 @media print {
-  .encabezado {
-    page-break-inside: avoid;
+
+  html,
+  body {
+    margin: 0 !important;
+    padding: 0 !important;
+
+    background: #ffffff !important;
   }
 
-  .tabla-datos {
-    page-break-inside: avoid;
+  .herramientas {
+    display: none !important;
   }
 
-  .titulo-seccion {
-    page-break-after: avoid;
+  .pagina {
+    width: 210mm;
+    min-height: 297mm;
+
+    margin: 0 !important;
+
+    box-shadow: none !important;
+
+    page-break-after: auto;
   }
+
+  .encabezado,
+  .barra-celeste,
+  .analisis-encabezado,
+  .tabla-resultados th,
+  .validacion {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
 }
 
 </style>
@@ -661,221 +849,176 @@ table {
 
 <body>
 
-<div class="barra-superior"></div>
+${barraHerramientas}
 
-<!-- LABORATORIO -->
+<div class="pagina">
 
-<div class="encabezado">
+  <!-- ENCABEZADO -->
 
-  <table class="tabla-encabezado">
-    <tr>
+  <header class="encabezado">
 
-      <td class="celda-logo">
-        ${crearLogo(logo)}
-      </td>
+    <table class="encabezado-tabla">
+      <tr>
 
-      <td>
+        <td class="logo-celda">
+          ${logoHTML}
+        </td>
 
-        <div class="nombre-laboratorio">
-          ${mostrar(principal.laboratorioNombre)}
-        </div>
+        <td>
 
-        <div class="dato-laboratorio">
-          ${mostrar(principal.laboratorioDireccion)}
-        </div>
+          <div class="laboratorio-nombre">
+            ${mostrar(principal.laboratorioNombre)}
+          </div>
 
-        <div class="dato-laboratorio">
-          Tel.: ${mostrar(principal.laboratorioTelefono)}
-        </div>
+          <div class="laboratorio-subtitulo">
+            INFORME DE LABORATORIO CLÍNICO
+          </div>
 
-        <div class="dato-laboratorio">
-          ${mostrar(principal.laboratorioCorreo)}
-        </div>
+        </td>
 
-      </td>
+      </tr>
+    </table>
 
-    </tr>
-  </table>
+  </header>
 
-</div>
+  <div class="barra-celeste"></div>
 
-<!-- TÍTULO -->
+  <main class="contenido">
 
-<div class="titulo-principal">
-  INFORME DE RESULTADOS CLÍNICOS
-</div>
+    <!-- TÍTULO -->
 
-<!-- PACIENTE -->
+    <div class="titulo-principal">
+      INFORME DE RESULTADOS
+    </div>
 
-<table class="tabla-datos">
+    <div class="descripcion">
+      Resultados clínicos registrados y validados
+    </div>
 
-  <colgroup>
-    <col style="width:13%">
-    <col style="width:40%">
-    <col style="width:11%">
-    <col style="width:36%">
-  </colgroup>
+    <!-- LABORATORIO -->
 
-  <tr>
-    <td class="etiqueta">
-      PACIENTE
-    </td>
+    <div class="datos-laboratorio">
 
-    <td class="valor">
-      ${mostrar(principal.pacienteNombre)}
-    </td>
+      <div>
+        Dirección:
+        ${mostrar(principal.laboratorioDireccion)}
+      </div>
 
-    <td class="etiqueta">
-      EDAD
-    </td>
+      <div>
+        Teléfono:
+        ${mostrar(principal.laboratorioTelefono)}
+      </div>
 
-    <td class="valor">
-      ${mostrar(principal.pacienteEdad)}
-    </td>
-  </tr>
+      <div>
+        Correo electrónico:
+        ${mostrar(principal.laboratorioCorreo)}
+      </div>
 
-  <tr>
-    <td class="etiqueta">
-      CI
-    </td>
+    </div>
 
-    <td class="valor">
-      ${mostrar(principal.pacienteCI)}
-    </td>
+    <!-- PACIENTE -->
 
-    <td class="etiqueta">
-      SEXO
-    </td>
+    <div class="titulo-seccion">
+      INFORMACIÓN DEL PACIENTE
+    </div>
 
-    <td class="valor">
-      ${mostrar(principal.pacienteSexo)}
-    </td>
-  </tr>
+    <table class="tabla-paciente">
 
-  <tr>
-    <td class="etiqueta">
-      CORREO
-    </td>
+      <tr>
 
-    <td class="valor">
-      ${mostrar(principal.pacienteCorreo)}
-    </td>
+        <td>
+          <div class="etiqueta">
+            PACIENTE
+          </div>
 
-    <td class="etiqueta">
-      FECHA
-    </td>
+          <div class="valor">
+            ${mostrar(principal.pacienteNombre)}
+          </div>
+        </td>
 
-    <td class="valor">
-      ${mostrar(principal.fechaRegistro)}
-    </td>
-  </tr>
+        <td>
+          <div class="etiqueta">
+            DOCUMENTO DE IDENTIDAD
+          </div>
 
-</table>
+          <div class="valor">
+            ${mostrar(principal.pacienteCI)}
+          </div>
+        </td>
 
-<!-- ORDEN -->
+      </tr>
 
-<div class="titulo-seccion">
-  INFORMACIÓN DE LA ORDEN
-</div>
+      <tr>
 
-<table class="tabla-datos">
+        <td>
+          <div class="etiqueta">
+            FECHA DE VALIDACIÓN
+          </div>
 
-  <colgroup>
-    <col style="width:21%">
-    <col style="width:32%">
-    <col style="width:17%">
-    <col style="width:30%">
-  </colgroup>
+          <div class="valor">
+            ${mostrar(principal.fechaValidacion)}
+          </div>
+        </td>
 
-  <tr>
-    <td class="etiqueta">
-      N.º ORDEN
-    </td>
+        <td>
+          <div class="etiqueta">
+            ESTADO DEL INFORME
+          </div>
 
-    <td class="valor">
-      ${mostrar(principal.numeroOrden)}
-    </td>
+          <div class="valor">
+            Validado
+          </div>
+        </td>
 
-    <td class="etiqueta">
-      N.º MUESTRA
-    </td>
+      </tr>
 
-    <td class="valor">
-      ${mostrar(principal.numeroMuestra)}
-    </td>
-  </tr>
+    </table>
 
-  <tr>
-    <td class="etiqueta">
-      REGISTRO
-    </td>
+    <!-- RESULTADOS -->
 
-    <td class="valor">
-      ${mostrar(principal.fechaRegistro)}
-    </td>
+    <div class="titulo-seccion">
+      RESULTADOS DE LOS ANÁLISIS
+    </div>
 
-    <td class="etiqueta">
-      VALIDACIÓN
-    </td>
+    ${analisisHTML}
 
-    <td class="valor">
-      ${mostrar(principal.fechaValidacion)}
-    </td>
-  </tr>
+    <!-- NOTA -->
 
-  <tr>
-    <td class="etiqueta">
-      ESTADO
-    </td>
+    <div class="nota-final">
+      Este documento presenta los resultados clínicos
+      registrados y validados en el sistema del laboratorio.
+    </div>
 
-    <td class="valor">
-      ${mostrar(principal.estado)}
-    </td>
+    <!-- PIE -->
 
-    <td class="etiqueta">
-      ANÁLISIS
-    </td>
+    <footer class="pie">
 
-    <td class="valor">
-      ${informes.length}
-    </td>
-  </tr>
+      <table class="pie-tabla">
+        <tr>
 
-</table>
+          <td>
 
-<!-- ANÁLISIS -->
+            <strong>
+              ${mostrar(principal.laboratorioNombre)}
+            </strong>
 
-${informes.map(crearAnalisis).join("")}
+            Documento generado por el sistema
+            de gestión clínica.
 
-<!-- FIN -->
+          </td>
 
-<div class="fin-informe">
-  FIN DEL INFORME
-</div>
+          <td class="pie-derecha">
+            Emisión:
+            ${mostrar(fechaEmision)}
+          </td>
 
-<div class="mensaje-final">
-  Los resultados corresponden a los registros
-  validados disponibles.
-</div>
+        </tr>
+      </table>
 
-<!-- PIE -->
+    </footer>
 
-<div class="pie">
+  </main>
 
-  <span>
-    ${mostrar(principal.laboratorioNombre)}
-  </span>
-
-  <span>
-    Impreso:
-    ${escapar(fechaImpresion)}
-  </span>
-
-</div>
-
-<div class="pie-final">
-  Documento generado con la información
-  registrada en el sistema.
 </div>
 
 </body>
@@ -884,66 +1027,200 @@ ${informes.map(crearAnalisis).join("")}
 `;
 }
 
-// =====================================================
+// ======================================================
+// ABRIR PESTAÑA PARA PDF WEB
+// ======================================================
+
+function abrirVentanaInforme(): Window {
+  if (
+    typeof window === "undefined" ||
+    typeof document === "undefined"
+  ) {
+    throw new Error(
+      "La impresión web necesita un navegador."
+    );
+  }
+
+  // IMPORTANTE:
+  // Se abre ANTES de cualquier await.
+  // Esto evita que Chrome bloquee la nueva pestaña.
+
+  const ventana = window.open(
+    "",
+    "_blank"
+  );
+
+  if (!ventana) {
+    throw new Error(
+      "El navegador bloqueó la pestaña del informe. " +
+      "Permite las ventanas emergentes de localhost:8081 " +
+      "y vuelve a presionar Generar PDF clínico."
+    );
+  }
+
+  ventana.document.open();
+
+  ventana.document.write(`
+    <!DOCTYPE html>
+    <html lang="es">
+      <head>
+        <meta charset="UTF-8">
+        <title>Preparando informe clínico...</title>
+      </head>
+
+      <body style="
+        font-family: Arial, sans-serif;
+        padding: 40px;
+        color: #19385f;
+      ">
+        <h2>Preparando informe de resultados...</h2>
+
+        <p>
+          El informe clínico se mostrará en esta pestaña.
+        </p>
+      </body>
+    </html>
+  `);
+
+  ventana.document.close();
+
+  return ventana;
+}
+
+// ======================================================
+// MOSTRAR INFORME EN LA PESTAÑA
+// ======================================================
+
+function mostrarInformeWeb(
+  ventana: Window,
+  html: string
+): void {
+  if (ventana.closed) {
+    throw new Error(
+      "La ventana del informe fue cerrada."
+    );
+  }
+
+  ventana.document.open();
+
+  ventana.document.write(html);
+
+  ventana.document.close();
+
+  ventana.focus();
+}
+
+// ======================================================
 // GENERAR DOCUMENTO
-// =====================================================
+// ======================================================
 
 async function generarDocumento(
   informes: InformeClinico[]
 ): Promise<void> {
-  if (!informes.length) {
+  if (informes.length === 0) {
     throw new Error(
-      "No existen informes clínicos."
+      "No existen resultados para generar el PDF."
     );
   }
 
-  const logo = await convertirLogoBase64(
-    informes[0].laboratorioLogo
-  );
+  // ===================================================
+  // WEB: ABRIR INMEDIATAMENTE
+  // ===================================================
 
-  const html = crearHTML(
-    informes,
-    logo
-  );
+  // Esta operación debe ocurrir antes de cualquier
+  // consulta asíncrona para evitar bloqueos del navegador.
 
-  if (Platform.OS === "web") {
-    await Print.printAsync({
+  const ventanaWeb =
+    Platform.OS === "web"
+      ? abrirVentanaInforme()
+      : null;
+
+  try {
+    const logo = await obtenerLogo(
+      informes[0].laboratorioLogo
+    );
+
+    const html = crearHTML(
+      informes,
+      logo,
+      Platform.OS === "web"
+    );
+
+    // =================================================
+    // WEB
+    // =================================================
+
+    if (Platform.OS === "web") {
+      if (!ventanaWeb) {
+        throw new Error(
+          "No se pudo abrir la ventana del informe."
+        );
+      }
+
+      mostrarInformeWeb(
+        ventanaWeb,
+        html
+      );
+
+      return;
+    }
+
+    // =================================================
+    // ANDROID / IOS
+    // =================================================
+
+    const archivo = await Print.printToFileAsync({
       html,
+      width: 595,
+      height: 842,
     });
 
-    return;
+    const disponible =
+      await Sharing.isAvailableAsync();
+
+    if (disponible) {
+      await Sharing.shareAsync(archivo.uri, {
+        mimeType: "application/pdf",
+        dialogTitle: "Informe de resultados clínicos",
+        UTI: "com.adobe.pdf",
+      });
+    } else {
+      await Print.printAsync({
+        html,
+      });
+    }
+  } catch (error) {
+    if (
+      ventanaWeb &&
+      !ventanaWeb.closed
+    ) {
+      ventanaWeb.document.body.innerHTML = `
+        <div style="
+          font-family: Arial, sans-serif;
+          padding: 40px;
+          color: #b91c1c;
+        ">
+          <h2>No se pudo generar el informe</h2>
+
+          <p>
+            Se produjo un error al preparar el documento.
+          </p>
+        </div>
+      `;
+    }
+
+    throw error;
   }
-
-  const archivo = await Print.printToFileAsync({
-    html,
-    width: 595,
-    height: 842,
-  });
-
-  const disponible =
-    await Sharing.isAvailableAsync();
-
-  if (!disponible) {
-    throw new Error(
-      "El dispositivo no permite compartir archivos PDF."
-    );
-  }
-
-  await Sharing.shareAsync(archivo.uri, {
-    mimeType: "application/pdf",
-    dialogTitle: "Informe de resultados clínicos",
-    UTI: "com.adobe.pdf",
-  });
 }
 
-// =====================================================
+// ======================================================
 // PDF INDIVIDUAL
-// =====================================================
+// ======================================================
 
 export async function generarPDFResultado(
   informe: InformeClinico
 ): Promise<void> {
-  if (!estaValidado(informe)) {
+  if (!estadoValido(informe)) {
     throw new Error(
       "El resultado todavía no está validado."
     );
@@ -952,9 +1229,9 @@ export async function generarPDFResultado(
   await generarDocumento([informe]);
 }
 
-// =====================================================
+// ======================================================
 // PDF DE ORDEN COMPLETA
-// =====================================================
+// ======================================================
 
 export async function generarPDFResultadosOrden(
   informes: InformeClinico[]
@@ -974,17 +1251,96 @@ export async function generarPDFResultadosOrden(
       informe.laboratorioId === principal.laboratorioId
   );
 
-  if (!principal.ordenId || !mismaOrden) {
+  if (
+    !principal.ordenId ||
+    !mismaOrden
+  ) {
     throw new Error(
       "Los resultados no pertenecen a la misma orden."
     );
   }
 
-  if (!informes.every(estaValidado)) {
+  if (!informes.every(estadoValido)) {
     throw new Error(
       "Existen resultados sin validar."
     );
   }
 
   await generarDocumento(informes);
+}
+// =====================================================
+// GENERAR PDF DE TODO EL HISTORIAL DE UN PACIENTE
+// =====================================================
+
+export async function generarPDFHistorialPaciente(
+  informes: InformeClinico[]
+): Promise<void> {
+  if (informes.length === 0) {
+    throw new Error(
+      "Este paciente no tiene resultados clínicos disponibles."
+    );
+  }
+
+  const principal = informes[0];
+
+  // No incluir resultados de otros laboratorios.
+  const mismoLaboratorio = informes.every(
+    (informe) =>
+      informe.laboratorioId === principal.laboratorioId
+  );
+
+  if (!mismoLaboratorio) {
+    throw new Error(
+      "El historial contiene resultados de diferentes laboratorios."
+    );
+  }
+
+  // Verificar que todos los resultados
+  // pertenecen al mismo paciente.
+  const mismoPaciente = informes.every((informe) => {
+    if (
+      principal.pacienteId &&
+      informe.pacienteId
+    ) {
+      return informe.pacienteId === principal.pacienteId;
+    }
+
+    return (
+      principal.pacienteCI &&
+      informe.pacienteCI &&
+      informe.pacienteCI === principal.pacienteCI
+    );
+  });
+
+  if (!mismoPaciente) {
+    throw new Error(
+      "Los resultados seleccionados pertenecen a diferentes pacientes."
+    );
+  }
+
+  // Solo incluir resultados clínicos validados.
+  if (!informes.every(estadoValido)) {
+    throw new Error(
+      "El historial contiene resultados que todavía no están validados."
+    );
+  }
+
+  // Ordenar el historial cronológicamente.
+  // No modifica el arreglo original.
+  const historialOrdenado = [...informes].sort(
+    (a, b) => {
+      const fechaA = Date.parse(a.fechaValidacion);
+      const fechaB = Date.parse(b.fechaValidacion);
+
+      const valorA = Number.isNaN(fechaA) ? 0 : fechaA;
+      const valorB = Number.isNaN(fechaB) ? 0 : fechaB;
+
+      return valorA - valorB;
+    }
+  );
+
+  // Reutilizar el generador PDF que ya funciona.
+  // A diferencia de generarPDFResultadosOrden(),
+  // aquí se permiten varias órdenes del mismo paciente.
+  await generarDocumento(historialOrdenado);
 }

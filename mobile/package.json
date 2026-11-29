@@ -5,7 +5,7 @@
   "dependencies": {
     "@expo/ui": "~57.0.26",
     "@react-native-async-storage/async-storage": "2.2.0",
-    "expo": "~57.0.32",
+    "expo": "~57.0.34",
     "expo-constants": "~57.0.25",
     "expo-device": "~57.0.2",
     "expo-file-system": "~57.0.7",
@@ -51,7 +51,6 @@
   "private": true,
   "overrides": {
     "@grpc/grpc-js": "1.14.7",
-    "expo-router": "$expo-router",
     "decode-uri-component": "0.5.1",
     "minimatch": "11.0.8"
   }

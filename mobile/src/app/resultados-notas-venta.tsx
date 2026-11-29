@@ -31,40 +31,48 @@ import {
 
 import { onAuthStateChanged } from "firebase/auth";
 
+import {
+  getDownloadURL,
+  getStorage,
+  ref,
+} from "firebase/storage";
+
 import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
 
 import { auth, db } from "../firebase/firebase";
 
-// ======================================================
+import {
+  obtenerInformeFinalizado,
+  type InformeClinico,
+  type ParametroInforme,
+} from "../services/informeResultadosService";
+
+// =====================================================
 // TIPOS
-// ======================================================
+// =====================================================
 
 type Registro = {
   id: string;
-  [key: string]: any;
+  [campo: string]: any;
 };
 
 type Paciente = {
   id: string;
   nombre: string;
   ci: string;
+  correo: string;
+  telefono: string;
+  edad: string;
+  fechaNacimiento: unknown;
+  sexo: string;
 };
 
-type Parametro = {
-  id: string;
+type ItemVenta = {
   nombre: string;
-  unidad: string;
-  valor: string;
-  rango: string;
-};
-
-type DetalleResultado = {
-  resultado: Registro;
-  analisis: Registro | null;
-  muestra: Registro | null;
-  parametros: Parametro[];
-  validador: string;
+  cantidad: number;
+  precio: number;
+  subtotal: number;
 };
 
 type ModalActual =
@@ -78,183 +86,83 @@ type ModalActual =
     }
   | null;
 
-// ======================================================
+// =====================================================
+// COLORES
+// =====================================================
+
+const C = {
+  azul: "#2563EB",
+  oscuro: "#19385F",
+  blanco: "#FFFFFF",
+  fondo: "#F1F5F9",
+  gris: "#64748B",
+  borde: "#DBEAFE",
+  grisClaro: "#E2E8F0",
+};
+
+// =====================================================
 // UTILIDADES
-// ======================================================
+// =====================================================
 
-const convertirTexto = (valor: any): string => {
-  if (valor === undefined || valor === null) {
-    return "";
-  }
-
-  if (typeof valor === "object") {
+function texto(valor: unknown): string {
+  if (
+    valor === null ||
+    valor === undefined ||
+    typeof valor === "object"
+  ) {
     return "";
   }
 
   return String(valor).trim();
-};
+}
 
-const obtenerCampo = (
-  objeto: any,
-  campos: string[],
-  defecto = "No registrado"
-): string => {
-  if (!objeto) return defecto;
+function primero(...valores: unknown[]): string {
+  for (const valor of valores) {
+    const contenido = texto(valor);
 
-  for (const nombre of campos) {
-    const valor = objeto[nombre];
-
-    if (
-      valor !== undefined &&
-      valor !== null &&
-      typeof valor !== "object" &&
-      String(valor).trim() !== ""
-    ) {
-      return String(valor).trim();
+    if (contenido) {
+      return contenido;
     }
   }
 
-  return defecto;
-};
+  return "";
+}
 
-const normalizar = (valor: any): string =>
-  convertirTexto(valor)
+function mostrar(valor: unknown): string {
+  return texto(valor) || "-";
+}
+
+function escaparHTML(valor: unknown): string {
+  return texto(valor)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function htmlValor(valor: unknown): string {
+  return escaparHTML(mostrar(valor));
+}
+
+function normalizar(valor: unknown): string {
+  return texto(valor)
+    .toLowerCase()
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
     .trim();
+}
 
-const convertirFecha = (valor: any): Date | null => {
-  if (!valor) return null;
+function obtenerError(error: unknown): string {
+  return error instanceof Error
+    ? error.message
+    : "Ocurrió un error inesperado.";
+}
 
-  try {
-    let resultado: Date;
-
-    if (typeof valor.toDate === "function") {
-      resultado = valor.toDate();
-    } else if (
-      typeof valor === "object" &&
-      typeof valor.seconds === "number"
-    ) {
-      resultado = new Date(valor.seconds * 1000);
-    } else {
-      resultado = new Date(valor);
-    }
-
-    return Number.isNaN(resultado.getTime())
-      ? null
-      : resultado;
-  } catch {
-    return null;
-  }
-};
-
-const mostrarFecha = (valor: any): string => {
-  const fecha = convertirFecha(valor);
-
-  return fecha
-    ? fecha.toLocaleString("es-BO")
-    : "No registrada";
-};
-
-const fechaRegistro = (registro: any): string =>
-  mostrarFecha(
-    registro?.fechaRegistro ??
-      registro?.fechaCreacion ??
-      registro?.fechaVenta ??
-      registro?.createdAt ??
-      registro?.fecha
-  );
-
-const nombrePaciente = (datos: any): string => {
-  const completo = obtenerCampo(
-    datos,
-    ["nombreCompleto"],
-    ""
-  );
-
-  if (completo) return completo;
-
-  const nombres = obtenerCampo(
-    datos,
-    ["nombres", "nombre"],
-    ""
-  );
-
-  const apellidos = obtenerCampo(
-    datos,
-    ["apellidos", "apellido"],
-    ""
-  );
-
-  return (
-    `${nombres} ${apellidos}`.trim() ||
-    "Paciente sin nombre"
-  );
-};
-
-const nombreAnalisis = (datos: any): string =>
-  obtenerCampo(
-    datos,
-    [
-      "nombreAnalisis",
-      "analisisNombre",
-      "nombre",
-      "tipoAnalisis",
-      "analisis",
-    ],
-    "Análisis clínico"
-  );
-
-const estadoResultado = (datos: any): string => {
-  if (datos?.validado === true) {
-    return "validado";
-  }
-
-  return obtenerCampo(
-    datos,
-    ["estado", "estadoResultado"],
-    "pendiente"
-  );
-};
-
-const convertirNumero = (valor: any): number => {
-  if (typeof valor === "number") {
-    return Number.isFinite(valor) ? valor : 0;
-  }
-
-  const cadena = convertirTexto(valor)
-    .replace(/[^\d,.-]/g, "");
-
-  if (!cadena) return 0;
-
-  let normalizado = cadena;
-
-  if (
-    cadena.includes(",") &&
-    cadena.includes(".")
-  ) {
-    normalizado =
-      cadena.lastIndexOf(",") >
-      cadena.lastIndexOf(".")
-        ? cadena.replace(/\./g, "").replace(",", ".")
-        : cadena.replace(/,/g, "");
-  } else {
-    normalizado = cadena.replace(",", ".");
-  }
-
-  const numero = Number(normalizado);
-
-  return Number.isFinite(numero) ? numero : 0;
-};
-
-const moneda = (valor: any): string =>
-  `Bs ${convertirNumero(valor).toFixed(2).replace(".", ",")}`;
-
-const mostrarError = (
+function mostrarError(
   titulo: string,
   mensaje: string
-) => {
+): void {
   if (
     Platform.OS === "web" &&
     typeof window !== "undefined"
@@ -263,574 +171,576 @@ const mostrarError = (
   } else {
     Alert.alert(titulo, mensaje);
   }
-};
+}
 
-const escaparHTML = (valor: any): string =>
-  convertirTexto(valor)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
+function obtenerCampo(
+  objeto: any,
+  campos: string[],
+  defecto = ""
+): string {
+  if (!objeto) {
+    return defecto;
+  }
 
-// ======================================================
-// FIRESTORE
-// ======================================================
+  for (const campo of campos) {
+    const valor = texto(objeto[campo]);
 
-async function leerDocumento(
-  coleccionNombre: string,
-  id: string
-): Promise<Registro | null> {
-  if (!id) return null;
+    if (valor) {
+      return valor;
+    }
+  }
+
+  return defecto;
+}
+
+// =====================================================
+// FECHAS
+// =====================================================
+
+function crearFechaValida(
+  anio: number,
+  mes: number,
+  dia: number,
+  hora = 0,
+  minuto = 0,
+  segundo = 0
+): Date | null {
+  if (
+    !Number.isInteger(anio) ||
+    !Number.isInteger(mes) ||
+    !Number.isInteger(dia) ||
+    anio < 1900 ||
+    anio > 2200 ||
+    mes < 1 ||
+    mes > 12 ||
+    dia < 1 ||
+    dia > 31
+  ) {
+    return null;
+  }
+
+  const fecha = new Date(
+    anio,
+    mes - 1,
+    dia,
+    hora,
+    minuto,
+    segundo
+  );
+
+  if (
+    fecha.getFullYear() !== anio ||
+    fecha.getMonth() !== mes - 1 ||
+    fecha.getDate() !== dia
+  ) {
+    return null;
+  }
+
+  return fecha;
+}
+
+function convertirFecha(valor: unknown): Date | null {
+  if (
+    valor === null ||
+    valor === undefined ||
+    valor === ""
+  ) {
+    return null;
+  }
 
   try {
-    const referencia = doc(
-      db,
-      coleccionNombre,
-      id
-    );
+    if (valor instanceof Date) {
+      return Number.isNaN(valor.getTime())
+        ? null
+        : valor;
+    }
 
-    const documento = await getDoc(referencia);
+    if (typeof valor === "object") {
+      const objeto = valor as {
+        toDate?: () => Date;
+        seconds?: number;
+        _seconds?: number;
+      };
 
-    if (!documento.exists()) {
+      if (typeof objeto.toDate === "function") {
+        const fecha = objeto.toDate();
+
+        return Number.isNaN(fecha.getTime())
+          ? null
+          : fecha;
+      }
+
+      const segundos =
+        objeto.seconds ?? objeto._seconds;
+
+      if (typeof segundos === "number") {
+        const fecha = new Date(segundos * 1000);
+
+        return Number.isNaN(fecha.getTime())
+          ? null
+          : fecha;
+      }
+
       return null;
     }
 
-    return {
-      id: documento.id,
-      ...documento.data(),
-    };
+    if (typeof valor === "number") {
+      const fecha = new Date(valor);
+
+      return Number.isNaN(fecha.getTime())
+        ? null
+        : fecha;
+    }
+
+    const cadena = texto(valor);
+
+    // DD/MM/AAAA o DD-MM-AAAA
+
+    const formatoBolivia = cadena.match(
+      /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})(?:[,\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/
+    );
+
+    if (formatoBolivia) {
+      return crearFechaValida(
+        Number(formatoBolivia[3]),
+        Number(formatoBolivia[2]),
+        Number(formatoBolivia[1]),
+        Number(formatoBolivia[4] || 0),
+        Number(formatoBolivia[5] || 0),
+        Number(formatoBolivia[6] || 0)
+      );
+    }
+
+    // AAAA-MM-DD
+
+    const formatoISO = cadena.match(
+      /^(\d{4})-(\d{1,2})-(\d{1,2})$/
+    );
+
+    if (formatoISO) {
+      return crearFechaValida(
+        Number(formatoISO[1]),
+        Number(formatoISO[2]),
+        Number(formatoISO[3])
+      );
+    }
+
+    const fecha = new Date(cadena);
+
+    return Number.isNaN(fecha.getTime())
+      ? null
+      : fecha;
   } catch {
     return null;
   }
 }
 
-async function leerDocumentoVariasColecciones(
-  nombres: string[],
-  id: string
-): Promise<Registro | null> {
-  for (const nombre of nombres) {
-    const documento = await leerDocumento(
-      nombre,
-      id
-    );
-
-    if (documento) {
-      return documento;
+function mostrarFecha(valor: unknown): string {
+  if (typeof valor === "string") {
+    if (/^\d{1,2}\/\d{1,2}\/\d{4}/.test(valor)) {
+      return valor;
     }
   }
 
-  return null;
+  const fecha = convertirFecha(valor);
+
+  return fecha
+    ? fecha.toLocaleString("es-BO")
+    : mostrar(valor);
+}
+
+function mostrarSoloFecha(valor: unknown): string {
+  const fecha = convertirFecha(valor);
+
+  if (fecha) {
+    return fecha.toLocaleDateString("es-BO");
+  }
+
+  const cadena = texto(valor);
+
+  if (/^\d{1,2}\/\d{1,2}\/\d{4}/.test(cadena)) {
+    return cadena.split(",")[0];
+  }
+
+  return cadena || "-";
+}
+
+function fechaVenta(venta: Registro): string {
+  return mostrarFecha(
+    venta.fechaVenta ??
+      venta.fechaRegistro ??
+      venta.fechaCreacion ??
+      venta.createdAt ??
+      venta.fecha
+  );
+}
+
+function fechaBaseVenta(venta: Registro): Date {
+  return (
+    convertirFecha(
+      venta.fechaVenta ??
+        venta.fechaRegistro ??
+        venta.fechaCreacion ??
+        venta.createdAt ??
+        venta.fecha
+    ) || new Date()
+  );
+}
+
+// =====================================================
+// CALCULAR EDAD
+// =====================================================
+
+function calcularEdad(
+  nacimiento: unknown,
+  fechaReferencia: Date = new Date()
+): number | null {
+  const fechaNacimiento = convertirFecha(nacimiento);
+
+  if (!fechaNacimiento) {
+    return null;
+  }
+
+  if (
+    fechaNacimiento.getTime() >
+    fechaReferencia.getTime()
+  ) {
+    return null;
+  }
+
+  let edad =
+    fechaReferencia.getFullYear() -
+    fechaNacimiento.getFullYear();
+
+  const mesReferencia = fechaReferencia.getMonth();
+  const mesNacimiento = fechaNacimiento.getMonth();
+
+  const diaReferencia = fechaReferencia.getDate();
+  const diaNacimiento = fechaNacimiento.getDate();
+
+  if (
+    mesReferencia < mesNacimiento ||
+    (
+      mesReferencia === mesNacimiento &&
+      diaReferencia < diaNacimiento
+    )
+  ) {
+    edad--;
+  }
+
+  if (edad < 0 || edad > 130) {
+    return null;
+  }
+
+  return edad;
+}
+
+function obtenerFechaNacimiento(datos: any): unknown {
+  return (
+    datos?.fechaNacimiento ??
+    datos?.fechaDeNacimiento ??
+    datos?.fecha_nacimiento ??
+    datos?.fechaNac ??
+    datos?.nacimiento ??
+    datos?.birthDate ??
+    datos?.fechaNacimientoPaciente ??
+    datos?.datosPersonales?.fechaNacimiento ??
+    null
+  );
+}
+
+function edadPaciente(
+  paciente: Paciente,
+  fechaReferencia: Date = new Date()
+): string {
+  // Priorizar la fecha de nacimiento porque
+  // permite obtener la edad en la fecha de venta.
+
+  const calculada = calcularEdad(
+    paciente.fechaNacimiento,
+    fechaReferencia
+  );
+
+  if (calculada !== null) {
+    return `${calculada} años`;
+  }
+
+  // Si no hay fecha de nacimiento, utilizar
+  // la edad explícitamente registrada.
+
+  const edadRegistrada = texto(paciente.edad);
+
+  if (edadRegistrada) {
+    return /^\d+$/.test(edadRegistrada)
+      ? `${edadRegistrada} años`
+      : edadRegistrada;
+  }
+
+  return "-";
+}
+
+// =====================================================
+// PACIENTES
+// =====================================================
+
+function nombrePaciente(datos: any): string {
+  const nombreCompleto = obtenerCampo(
+    datos,
+    ["nombreCompleto", "nombrePaciente"]
+  );
+
+  if (nombreCompleto) {
+    return nombreCompleto;
+  }
+
+  const nombres = obtenerCampo(
+    datos,
+    ["nombres", "nombre"]
+  );
+
+  const apellidos = obtenerCampo(
+    datos,
+    ["apellidos", "apellido"]
+  );
+
+  return (
+    `${nombres} ${apellidos}`.trim() ||
+    "Paciente sin nombre"
+  );
+}
+
+function obtenerPaciente(
+  registro: Registro
+): Paciente {
+  return {
+    id: registro.id,
+
+    nombre: nombrePaciente(registro),
+
+    ci: obtenerCampo(
+      registro,
+      [
+        "ci",
+        "carnetIdentidad",
+        "numeroDocumento",
+      ]
+    ),
+
+    correo: obtenerCampo(
+      registro,
+      [
+        "correo",
+        "email",
+        "correoElectronico",
+      ]
+    ),
+
+    telefono: obtenerCampo(
+      registro,
+      [
+        "telefono",
+        "celular",
+        "numeroTelefono",
+      ]
+    ),
+
+    edad: obtenerCampo(
+      registro,
+      [
+        "edad",
+        "edadPaciente",
+      ]
+    ),
+
+    fechaNacimiento:
+      obtenerFechaNacimiento(registro),
+
+    sexo: obtenerCampo(
+      registro,
+      [
+        "sexo",
+        "genero",
+      ]
+    ),
+  };
+}
+
+// =====================================================
+// ANÁLISIS
+// =====================================================
+
+function nombreAnalisis(datos: any): string {
+  return obtenerCampo(
+    datos,
+    [
+      "nombreAnalisis",
+      "analisisNombre",
+      "nombre",
+      "tipoAnalisis",
+    ],
+    "Análisis clínico"
+  );
+}
+
+function estadoResultado(datos: any): string {
+  if (datos?.validado === true) {
+    return "validado";
+  }
+
+  return obtenerCampo(
+    datos,
+    [
+      "estado",
+      "estadoResultado",
+    ],
+    "pendiente"
+  );
+}
+
+// =====================================================
+// NÚMEROS Y MONEDA
+// =====================================================
+
+function convertirNumero(valor: unknown): number {
+  if (typeof valor === "number") {
+    return Number.isFinite(valor)
+      ? valor
+      : 0;
+  }
+
+  const cadena = texto(valor).replace(
+    /[^\d,.-]/g,
+    ""
+  );
+
+  if (!cadena) {
+    return 0;
+  }
+
+  let numeroTexto = cadena;
+
+  if (
+    cadena.includes(",") &&
+    cadena.includes(".")
+  ) {
+    numeroTexto =
+      cadena.lastIndexOf(",") >
+      cadena.lastIndexOf(".")
+        ? cadena.replace(/\./g, "").replace(",", ".")
+        : cadena.replace(/,/g, "");
+  } else {
+    numeroTexto = cadena.replace(",", ".");
+  }
+
+  const numero = Number(numeroTexto);
+
+  return Number.isFinite(numero)
+    ? numero
+    : 0;
+}
+
+function moneda(valor: unknown): string {
+  return (
+    "Bs " +
+    convertirNumero(valor)
+      .toFixed(2)
+      .replace(".", ",")
+  );
+}
+
+// =====================================================
+// FIRESTORE
+// =====================================================
+
+async function leerDocumento(
+  nombreColeccion: string,
+  id: string
+): Promise<Registro | null> {
+  if (!id) {
+    return null;
+  }
+
+  try {
+    const snapshot = await getDoc(
+      doc(db, nombreColeccion, id)
+    );
+
+    if (!snapshot.exists()) {
+      return null;
+    }
+
+    return {
+      ...snapshot.data(),
+      id: snapshot.id,
+    };
+  } catch (error) {
+    console.warn(
+      `No se pudo consultar ${nombreColeccion}/${id}`,
+      error
+    );
+
+    return null;
+  }
 }
 
 async function consultarColeccion(
   nombre: string,
   laboratorioId: string
 ): Promise<Registro[]> {
-  const consulta = query(
-    collection(db, nombre),
-    where("laboratorioId", "==", laboratorioId)
+  const snapshot = await getDocs(
+    query(
+      collection(db, nombre),
+      where("laboratorioId", "==", laboratorioId)
+    )
   );
 
-  const respuesta = await getDocs(consulta);
-
-  return respuesta.docs.map((documento) => ({
-    id: documento.id,
+  return snapshot.docs.map((documento) => ({
     ...documento.data(),
+    id: documento.id,
   }));
 }
 
-const pertenecePaciente = (
+function pertenecePaciente(
   registro: Registro,
   pacienteId: string
-): boolean => {
-  const posibles = [
+): boolean {
+  return [
     registro.pacienteId,
     registro.idPaciente,
     registro.paciente?.id,
-  ];
-
-  return posibles.some(
-    (valor) => convertirTexto(valor) === pacienteId
+  ].some(
+    (valor) => texto(valor) === pacienteId
   );
-};
+}
 
-const ordenarRegistros = (
+function ordenarRegistros(
   registros: Registro[]
-): Registro[] => {
-  const obtenerTiempo = (registro: Registro) =>
-    convertirFecha(
-      registro.fechaRegistro ??
-        registro.fechaValidacion ??
-        registro.fechaVenta ??
-        registro.createdAt ??
-        registro.fecha
-    )?.getTime() ?? 0;
-
-  return [...registros].sort(
-    (a, b) => obtenerTiempo(b) - obtenerTiempo(a)
-  );
-};
-
-// ======================================================
-// RANGOS DE REFERENCIA
-// ======================================================
-
-const RANGOS_DIRECTOS = [
-  "rangoReferencia",
-  "rango_referencia",
-  "rangoDeReferencia",
-  "rango",
-  "referencia",
-  "referenceRange",
-  "rangoNormal",
-  "valorReferencia",
-  "valoresReferencia",
-  "intervaloReferencia",
-  "intervalo",
-  "valorNormal",
-  "valoresNormales",
-  "rangoReferencial",
-  "rango_referencial",
-  "reference",
-];
-
-const MINIMOS = [
-  "minimo",
-  "mínimo",
-  "valorMinimo",
-  "valorMínimo",
-  "rangoMinimo",
-  "rangoMínimo",
-  "limiteInferior",
-  "límiteInferior",
-  "referenciaMinima",
-  "referenciaMínima",
-  "min",
-  "desde",
-  "inferior",
-  "referenceMin",
-  "normalMin",
-];
-
-const MAXIMOS = [
-  "maximo",
-  "máximo",
-  "valorMaximo",
-  "valorMáximo",
-  "rangoMaximo",
-  "rangoMáximo",
-  "limiteSuperior",
-  "límiteSuperior",
-  "referenciaMaxima",
-  "referenciaMáxima",
-  "max",
-  "hasta",
-  "superior",
-  "referenceMax",
-  "normalMax",
-];
-
-function rangoEsValido(valor: any): boolean {
-  const cadena = normalizar(valor);
-
-  return (
-    cadena !== "" &&
-    cadena !== "no configurado" &&
-    cadena !== "no registrada" &&
-    cadena !== "no registrado" &&
-    cadena !== "sin rango" &&
-    cadena !== "n/a" &&
-    cadena !== "null" &&
-    cadena !== "undefined"
-  );
-}
-
-function buscarValor(
-  objeto: any,
-  campos: string[]
-): any {
-  if (!objeto || typeof objeto !== "object") {
-    return undefined;
-  }
-
-  for (const nombre of campos) {
-    const valor = objeto[nombre];
-
-    if (
-      valor !== undefined &&
-      valor !== null &&
-      valor !== ""
-    ) {
-      return valor;
-    }
-  }
-
-  return undefined;
-}
-
-function extraerRango(
-  objeto: any,
-  profundidad = 0
-): string {
-  if (
-    !objeto ||
-    typeof objeto !== "object" ||
-    profundidad > 4
-  ) {
-    return "No configurado";
-  }
-
-  // Rango escrito directamente.
-  const directo = buscarValor(
-    objeto,
-    RANGOS_DIRECTOS
-  );
-
-  if (
-    typeof directo === "string" ||
-    typeof directo === "number"
-  ) {
-    if (rangoEsValido(directo)) {
-      return convertirTexto(directo);
-    }
-  }
-
-  // Rango almacenado como objeto.
-  if (
-    directo &&
-    typeof directo === "object" &&
-    !Array.isArray(directo)
-  ) {
-    const interno = extraerRango(
-      directo,
-      profundidad + 1
+): Registro[] {
+  return [...registros].sort((a, b) => {
+    const fechaA = convertirFecha(
+      a.fechaRegistro ??
+        a.fechaValidacion ??
+        a.fechaVenta ??
+        a.createdAt
     );
 
-    if (rangoEsValido(interno)) {
-      return interno;
-    }
-  }
-
-  // Rango almacenado como límites.
-  const minimo = buscarValor(objeto, MINIMOS);
-  const maximo = buscarValor(objeto, MAXIMOS);
-
-  const tieneMinimo =
-    minimo !== undefined &&
-    minimo !== null &&
-    convertirTexto(minimo) !== "";
-
-  const tieneMaximo =
-    maximo !== undefined &&
-    maximo !== null &&
-    convertirTexto(maximo) !== "";
-
-  if (tieneMinimo && tieneMaximo) {
-    return `${convertirTexto(minimo)} - ${convertirTexto(maximo)}`;
-  }
-
-  if (tieneMinimo) {
-    return `Desde ${convertirTexto(minimo)}`;
-  }
-
-  if (tieneMaximo) {
-    return `Hasta ${convertirTexto(maximo)}`;
-  }
-
-  // Revisar objetos anidados relacionados con rangos.
-  const objetosAnidados = [
-    "referencia",
-    "rangos",
-    "rangoNormal",
-    "valoresNormales",
-    "limites",
-    "límites",
-    "configuracion",
-    "configuración",
-    "valoresReferencia",
-  ];
-
-  for (const nombre of objetosAnidados) {
-    const anidado = objeto[nombre];
-
-    if (
-      anidado &&
-      typeof anidado === "object" &&
-      !Array.isArray(anidado)
-    ) {
-      const resultado = extraerRango(
-        anidado,
-        profundidad + 1
-      );
-
-      if (rangoEsValido(resultado)) {
-        return resultado;
-      }
-    }
-  }
-
-  return "No configurado";
-}
-
-// ======================================================
-// CONVERSIÓN DE PARÁMETROS
-// ======================================================
-
-function convertirParametro(
-  dato: any,
-  nombreAlternativo = "Parámetro"
-): Parametro {
-  if (
-    dato === null ||
-    typeof dato !== "object"
-  ) {
-    return {
-      id: "",
-      nombre: nombreAlternativo,
-      unidad: "No registrada",
-      valor: convertirTexto(dato) || "No registrado",
-      rango: "No configurado",
-    };
-  }
-
-  return {
-    id: obtenerCampo(
-      dato,
-      ["id", "parametroId", "idParametro"],
-      ""
-    ),
-
-    nombre: obtenerCampo(
-      dato,
-      [
-        "nombre",
-        "nombreParametro",
-        "parametro",
-        "descripcion",
-      ],
-      nombreAlternativo
-    ),
-
-    unidad: obtenerCampo(
-      dato,
-      [
-        "unidad",
-        "unidadMedida",
-        "unidad_medida",
-      ],
-      "No registrada"
-    ),
-
-    valor: obtenerCampo(
-      dato,
-      [
-        "valor",
-        "resultado",
-        "valorRegistrado",
-        "valorResultado",
-      ]
-    ),
-
-    rango: extraerRango(dato),
-  };
-}
-
-function extraerParametros(
-  registro: any
-): Parametro[] {
-  if (!registro) return [];
-
-  const campos = [
-    "parametros",
-    "parámetros",
-    "parametrosAnalisis",
-    "parametrosConfigurados",
-    "parametrosResultado",
-    "resultadosParametros",
-    "valoresParametros",
-    "detalleParametros",
-    "detalleResultados",
-    "valores",
-  ];
-
-  for (const nombre of campos) {
-    const contenido = registro[nombre];
-
-    if (
-      Array.isArray(contenido) &&
-      contenido.length > 0
-    ) {
-      return contenido.map((item, indice) =>
-        convertirParametro(
-          item,
-          `Parámetro ${indice + 1}`
-        )
-      );
-    }
-
-    if (
-      contenido &&
-      typeof contenido === "object" &&
-      !Array.isArray(contenido)
-    ) {
-      return Object.entries(contenido).map(
-        ([nombreParametro, valor]) =>
-          convertirParametro(
-            valor,
-            nombreParametro
-          )
-      );
-    }
-  }
-
-  return [];
-}
-
-function unirParametros(
-  listas: Parametro[][]
-): Parametro[] {
-  const mapa = new Map<string, Parametro>();
-
-  for (const lista of listas) {
-    for (const parametro of lista) {
-      const clave =
-        parametro.id ||
-        normalizar(parametro.nombre);
-
-      const anterior = mapa.get(clave);
-
-      if (!anterior) {
-        mapa.set(clave, parametro);
-        continue;
-      }
-
-      mapa.set(clave, {
-        id: parametro.id || anterior.id,
-        nombre:
-          parametro.nombre || anterior.nombre,
-
-        unidad:
-          parametro.unidad !== "No registrada"
-            ? parametro.unidad
-            : anterior.unidad,
-
-        valor:
-          parametro.valor !== "No registrado"
-            ? parametro.valor
-            : anterior.valor,
-
-        rango: rangoEsValido(parametro.rango)
-          ? parametro.rango
-          : anterior.rango,
-      });
-    }
-  }
-
-  return Array.from(mapa.values());
-}
-
-// ======================================================
-// BÚSQUEDA DE RANGOS EN FIRESTORE
-// ======================================================
-
-async function buscarParametrosFirestore(
-  laboratorioId: string,
-  analisisId: string
-): Promise<Parametro[]> {
-  const colecciones = [
-    "parametros",
-    "parametrosAnalisis",
-    "parametros_analisis",
-  ];
-
-  const encontrados: Parametro[] = [];
-
-  for (const nombreColeccion of colecciones) {
-    try {
-      const registros = await consultarColeccion(
-        nombreColeccion,
-        laboratorioId
-      );
-
-      for (const registro of registros) {
-        const relacionado = [
-          registro.analisisId,
-          registro.idAnalisis,
-          registro.analisis?.id,
-        ].some(
-          (valor) =>
-            analisisId !== "" &&
-            convertirTexto(valor) === analisisId
-        );
-
-        if (relacionado) {
-          encontrados.push(
-            convertirParametro(registro)
-          );
-        }
-      }
-    } catch {
-      // No todas las instalaciones utilizan
-      // estas colecciones.
-    }
-  }
-
-  return encontrados;
-}
-
-// ======================================================
-// BUSCAR RANGOS POR NOMBRE E IDENTIFICADOR
-// ======================================================
-
-function completarRangos(
-  parametros: Parametro[],
-  configurados: Parametro[]
-): Parametro[] {
-  return parametros.map((parametro) => {
-    if (rangoEsValido(parametro.rango)) {
-      return parametro;
-    }
-
-    const coincidencia = configurados.find(
-      (configurado) => {
-        const mismoId =
-          parametro.id !== "" &&
-          configurado.id !== "" &&
-          parametro.id === configurado.id;
-
-        const mismoNombre =
-          normalizar(parametro.nombre) ===
-          normalizar(configurado.nombre);
-
-        return mismoId || mismoNombre;
-      }
+    const fechaB = convertirFecha(
+      b.fechaRegistro ??
+        b.fechaValidacion ??
+        b.fechaVenta ??
+        b.createdAt
     );
 
-    if (
-      coincidencia &&
-      rangoEsValido(coincidencia.rango)
-    ) {
-      return {
-        ...parametro,
-        rango: coincidencia.rango,
-      };
-    }
-
-    return parametro;
+    return (
+      (fechaB?.getTime() || 0) -
+      (fechaA?.getTime() || 0)
+    );
   });
 }
 
-// ======================================================
-// NOTAS DE VENTA
-// ======================================================
-
-type ItemVenta = {
-  nombre: string;
-  cantidad: number;
-  precio: number;
-  subtotal: number;
-};
+// =====================================================
+// VENTAS
+// =====================================================
 
 function obtenerItemsVenta(
   venta: Registro
@@ -843,14 +753,14 @@ function obtenerItemsVenta(
     venta.analisis,
   ];
 
-  const items = opciones.find(
+  const lista = opciones.find(
     (opcion) =>
       Array.isArray(opcion) &&
       opcion.length > 0
   );
 
-  if (!items) {
-    const total = convertirNumero(
+  if (!lista) {
+    const precio = convertirNumero(
       venta.total ??
         venta.montoTotal ??
         venta.precio
@@ -860,19 +770,19 @@ function obtenerItemsVenta(
       {
         nombre: nombreAnalisis(venta),
         cantidad: 1,
-        precio: total,
-        subtotal: total,
+        precio,
+        subtotal: precio,
       },
     ];
   }
 
-  return items.map((item: any) => {
+  return lista.map((item: any) => {
     const cantidad =
-      convertirNumero(item.cantidad ?? 1) || 1;
+      convertirNumero(item?.cantidad ?? 1) || 1;
 
     const precio = convertirNumero(
-      item.precioUnitario ??
-        item.precio ??
+      item?.precioUnitario ??
+        item?.precio ??
         0
     );
 
@@ -883,10 +793,12 @@ function obtenerItemsVenta(
           : nombreAnalisis(item),
 
       cantidad,
+
       precio,
 
       subtotal: convertirNumero(
-        item.subtotal ?? cantidad * precio
+        item?.subtotal ??
+          cantidad * precio
       ),
     };
   });
@@ -910,14 +822,15 @@ function obtenerTotalVenta(
   }
 
   return obtenerItemsVenta(venta).reduce(
-    (total, item) => total + item.subtotal,
+    (total, item) =>
+      total + item.subtotal,
     0
   );
 }
 
-// ======================================================
-// COMPONENTES VISUALES
-// ======================================================
+// =====================================================
+// COMPONENTES
+// =====================================================
 
 function Boton({
   titulo,
@@ -943,7 +856,8 @@ function Boton({
       <Text
         style={[
           styles.botonTexto,
-          secundario && styles.botonTextoSecundario,
+          secundario &&
+            styles.botonTextoSecundario,
         ]}
       >
         {titulo}
@@ -952,30 +866,12 @@ function Boton({
   );
 }
 
-function Seccion({
-  titulo,
-  children,
-}: {
-  titulo: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <View style={styles.seccion}>
-      <Text style={styles.seccionTitulo}>
-        {titulo}
-      </Text>
-
-      {children}
-    </View>
-  );
-}
-
 function Campo({
   etiqueta,
   valor,
 }: {
   etiqueta: string;
-  valor: string;
+  valor: unknown;
 }) {
   return (
     <View style={styles.campo}>
@@ -984,7 +880,7 @@ function Campo({
       </Text>
 
       <Text style={styles.campoValor}>
-        {valor || "No registrado"}
+        {mostrar(valor)}
       </Text>
     </View>
   );
@@ -1002,37 +898,61 @@ function Fila({
   );
 }
 
-// ======================================================
-// TABLA DE PARÁMETROS
-// ======================================================
+// =====================================================
+// PARÁMETROS CLÍNICOS
+// =====================================================
+
+function parametrosInforme(
+  informe: InformeClinico
+): ParametroInforme[] {
+  if (
+    Array.isArray(informe.parametros) &&
+    informe.parametros.length > 0
+  ) {
+    return informe.parametros;
+  }
+
+  return [
+    {
+      id: `general-${informe.id}`,
+      nombre: informe.analisisNombre,
+      valor: informe.valorResultado,
+      unidad: informe.unidad,
+      referencia: informe.referencia,
+      observacion: informe.observaciones,
+    },
+  ];
+}
 
 function TablaParametros({
-  parametros,
+  informe,
 }: {
-  parametros: Parametro[];
+  informe: InformeClinico;
 }) {
-  if (parametros.length === 0) {
-    return (
-      <Text style={styles.sinDatos}>
-        No hay parámetros registrados.
-      </Text>
-    );
-  }
+  const parametros = parametrosInforme(informe);
 
   return (
     <ScrollView horizontal>
-      <View style={styles.tablaParametros}>
+      <View style={styles.tablaClinica}>
         <View style={styles.tablaEncabezado}>
-          <Text style={styles.columnaNombre}>
+          <Text style={styles.colParametro}>
             Parámetro
           </Text>
 
-          <Text style={styles.columnaUnidad}>
+          <Text style={styles.colResultado}>
+            Resultado
+          </Text>
+
+          <Text style={styles.colUnidad}>
             Unidad
           </Text>
 
-          <Text style={styles.columnaRango}>
-            Rango de referencia
+          <Text style={styles.colReferencia}>
+            Referencia
+          </Text>
+
+          <Text style={styles.colObservacion}>
+            Observación
           </Text>
         </View>
 
@@ -1041,16 +961,25 @@ function TablaParametros({
             key={`${parametro.id}-${indice}`}
             style={styles.tablaFila}
           >
-            <Text style={styles.columnaNombre}>
-              {parametro.nombre}
+            <Text style={styles.colParametro}>
+              {mostrar(parametro.nombre)}
             </Text>
 
-            <Text style={styles.columnaUnidad}>
-              {parametro.unidad}
+            <Text style={styles.colResultado}>
+              {texto(parametro.valor) ||
+                "Sin resultado registrado"}
             </Text>
 
-            <Text style={styles.columnaRango}>
-              {parametro.rango}
+            <Text style={styles.colUnidad}>
+              {mostrar(parametro.unidad)}
+            </Text>
+
+            <Text style={styles.colReferencia}>
+              {mostrar(parametro.referencia)}
+            </Text>
+
+            <Text style={styles.colObservacion}>
+              {mostrar(parametro.observacion)}
             </Text>
           </View>
         ))}
@@ -1059,9 +988,9 @@ function TablaParametros({
   );
 }
 
-// ======================================================
-// TABLA DE VENTA
-// ======================================================
+// =====================================================
+// TABLA VENTA
+// =====================================================
 
 function TablaVenta({
   items,
@@ -1072,19 +1001,19 @@ function TablaVenta({
     <ScrollView horizontal>
       <View style={styles.tablaVenta}>
         <View style={styles.tablaEncabezado}>
-          <Text style={styles.columnaVenta}>
+          <Text style={styles.colVenta}>
             Análisis
           </Text>
 
-          <Text style={styles.columnaVenta}>
+          <Text style={styles.colVenta}>
             Cantidad
           </Text>
 
-          <Text style={styles.columnaVenta}>
+          <Text style={styles.colVenta}>
             Precio
           </Text>
 
-          <Text style={styles.columnaVenta}>
+          <Text style={styles.colVenta}>
             Subtotal
           </Text>
         </View>
@@ -1094,19 +1023,19 @@ function TablaVenta({
             key={indice}
             style={styles.tablaFila}
           >
-            <Text style={styles.columnaVenta}>
+            <Text style={styles.colVenta}>
               {item.nombre}
             </Text>
 
-            <Text style={styles.columnaVenta}>
+            <Text style={styles.colVenta}>
               {item.cantidad}
             </Text>
 
-            <Text style={styles.columnaVenta}>
+            <Text style={styles.colVenta}>
               {moneda(item.precio)}
             </Text>
 
-            <Text style={styles.columnaVenta}>
+            <Text style={styles.colVenta}>
               {moneda(item.subtotal)}
             </Text>
           </View>
@@ -1116,259 +1045,1142 @@ function TablaVenta({
   );
 }
 
-// ======================================================
-// HTML DEL PDF
-// ======================================================
+// =====================================================
+// LOGO
+// =====================================================
 
-function construirHTML(
-  tipo: "resultado" | "venta",
-  registro: Registro,
-  paciente: Paciente,
-  detalle: DetalleResultado | null
-): string {
-  let contenido = "";
+async function obtenerLogo(
+  logoOriginal: string
+): Promise<string> {
+  const logo = texto(logoOriginal);
 
-  if (tipo === "venta") {
-    const items = obtenerItemsVenta(registro);
-
-    const filas = items
-      .map(
-        (item) => `
-          <tr>
-            <td>${escaparHTML(item.nombre)}</td>
-            <td>${item.cantidad}</td>
-            <td>${moneda(item.precio)}</td>
-            <td>${moneda(item.subtotal)}</td>
-          </tr>
-        `
-      )
-      .join("");
-
-    contenido = `
-      <h2>NOTA DE VENTA</h2>
-
-      <section>
-        <h3>Información de venta</h3>
-        <p><b>Paciente:</b> ${escaparHTML(paciente.nombre)}</p>
-        <p><b>CI:</b> ${escaparHTML(paciente.ci)}</p>
-        <p><b>Fecha:</b> ${escaparHTML(fechaRegistro(registro))}</p>
-        <p><b>Total:</b> ${moneda(obtenerTotalVenta(registro))}</p>
-      </section>
-
-      <section>
-        <h3>Detalle de análisis vendidos</h3>
-
-        <table>
-          <thead>
-            <tr>
-              <th>Análisis</th>
-              <th>Cantidad</th>
-              <th>Precio</th>
-              <th>Subtotal</th>
-            </tr>
-          </thead>
-
-          <tbody>${filas}</tbody>
-        </table>
-      </section>
-    `;
-  } else {
-    const resultado =
-      detalle?.resultado ?? registro;
-
-    const analisis = detalle?.analisis;
-    const muestra = detalle?.muestra;
-
-    const parametros = detalle?.parametros ?? [];
-
-    const filas = parametros
-      .map(
-        (parametro) => `
-          <tr>
-            <td>${escaparHTML(parametro.nombre)}</td>
-            <td>${escaparHTML(parametro.unidad)}</td>
-            <td>${escaparHTML(parametro.rango)}</td>
-          </tr>
-        `
-      )
-      .join("");
-
-    contenido = `
-      <h2>RESULTADO CLÍNICO</h2>
-
-      <section>
-        <h3>1. Información del paciente</h3>
-        <p><b>Paciente:</b> ${escaparHTML(paciente.nombre)}</p>
-        <p><b>CI:</b> ${escaparHTML(paciente.ci)}</p>
-      </section>
-
-      <section>
-        <h3>2. Información del análisis</h3>
-        <p><b>Análisis:</b> ${escaparHTML(nombreAnalisis(resultado))}</p>
-        <p><b>Descripción:</b> ${escaparHTML(
-          obtenerCampo(
-            analisis,
-            ["descripcion", "descripcionAnalisis"]
-          )
-        )}</p>
-      </section>
-
-      <section>
-        <h3>3. Información de la muestra</h3>
-        <p><b>Tipo:</b> ${escaparHTML(
-          obtenerCampo(muestra, ["tipoMuestra", "tipo"])
-        )}</p>
-        <p><b>Estado:</b> ${escaparHTML(
-          obtenerCampo(muestra, ["estadoMuestra", "estado"])
-        )}</p>
-        <p><b>Fecha de toma:</b> ${escaparHTML(
-          mostrarFecha(muestra?.fechaToma)
-        )}</p>
-      </section>
-
-      <section>
-        <h3>4. Resultado clínico</h3>
-        <p><b>Valor:</b> ${escaparHTML(
-          obtenerCampo(resultado, [
-            "valorResultado",
-            "resultado",
-            "valor",
-          ])
-        )}</p>
-        <p><b>Unidad:</b> ${escaparHTML(
-          obtenerCampo(resultado, ["unidad", "unidadMedida"])
-        )}</p>
-        <p><b>Estado:</b> ${escaparHTML(
-          estadoResultado(resultado)
-        )}</p>
-        <p><b>Observaciones:</b> ${escaparHTML(
-          obtenerCampo(resultado, [
-            "observaciones",
-            "observacion",
-          ])
-        )}</p>
-      </section>
-
-      <section>
-        <h3>5. Valores de los parámetros</h3>
-
-        <table>
-          <thead>
-            <tr>
-              <th>Parámetro</th>
-              <th>Unidad</th>
-              <th>Rango de referencia</th>
-            </tr>
-          </thead>
-
-          <tbody>${filas}</tbody>
-        </table>
-      </section>
-
-      <section>
-        <h3>6. Validación del resultado</h3>
-        <p><b>Estado:</b> ${escaparHTML(
-          estadoResultado(resultado)
-        )}</p>
-        <p><b>Validado por:</b> ${escaparHTML(
-          detalle?.validador ?? "No registrado"
-        )}</p>
-        <p><b>Fecha:</b> ${escaparHTML(
-          mostrarFecha(resultado.fechaValidacion)
-        )}</p>
-      </section>
-    `;
+  if (!logo) {
+    return "";
   }
 
+  if (
+    logo.startsWith("data:image/") ||
+    /^https?:\/\//i.test(logo)
+  ) {
+    return logo;
+  }
+
+  try {
+    return await getDownloadURL(
+      ref(getStorage(), logo)
+    );
+  } catch (error) {
+    console.warn(
+      "No se pudo obtener el logo:",
+      error
+    );
+
+    return "";
+  }
+}
+
+// =====================================================
+// PLANTILLA NOTA DE VENTA
+// =====================================================
+
+function construirHTMLVenta(
+  venta: Registro,
+  paciente: Paciente,
+  laboratorio: Registro | null,
+  logoURL: string
+): string {
+  const nombreLaboratorio = primero(
+    laboratorio?.nombre,
+    laboratorio?.nombreLaboratorio,
+    venta.laboratorioNombre,
+    "Laboratorio Clínico"
+  );
+
+  const direccion = primero(
+    laboratorio?.direccion,
+    laboratorio?.direccionCompleta,
+    laboratorio?.ubicacion?.direccion,
+    venta.laboratorioDireccion
+  );
+
+  const telefono = primero(
+    laboratorio?.telefono,
+    laboratorio?.celular,
+    laboratorio?.numeroTelefono,
+    venta.laboratorioTelefono
+  );
+
+  const correo = primero(
+    laboratorio?.correo,
+    laboratorio?.email,
+    laboratorio?.correoElectronico,
+    venta.laboratorioCorreo
+  );
+
+  const metodoPago = primero(
+    venta.metodoPago,
+    venta.formaPago,
+    venta.tipoPago
+  );
+
+  const estado = primero(
+    venta.estadoPago,
+    venta.estado
+  );
+
+  const items = obtenerItemsVenta(venta);
+
+  const total = obtenerTotalVenta(venta);
+
+  const fecha = fechaVenta(venta);
+
+  const fechaDocumento = mostrarSoloFecha(
+    venta.fechaVenta ??
+      venta.fechaRegistro ??
+      venta.fechaCreacion ??
+      venta.fecha
+  );
+
+  // ===================================================
+  // EDAD CALCULADA A LA FECHA DE LA VENTA
+  // ===================================================
+
+  const edad = edadPaciente(
+    paciente,
+    fechaBaseVenta(venta)
+  );
+
+  const fechaImpresion =
+    new Date().toLocaleString("es-BO");
+
+  const logoHTML = logoURL
+    ? `
+      <img
+        src="${escaparHTML(logoURL)}"
+        class="logo"
+        alt="Logo del laboratorio"
+      />
+    `
+    : `
+      <div class="logo-defecto">+</div>
+    `;
+
+  const filas = items
+    .map(
+      (item) => `
+        <tr>
+          <td>${htmlValor(item.nombre)}</td>
+          <td class="centro">${item.cantidad}</td>
+          <td class="derecha">${moneda(item.precio)}</td>
+          <td class="derecha">${moneda(item.subtotal)}</td>
+        </tr>
+      `
+    )
+    .join("");
+
   return `
+<!DOCTYPE html>
+<html lang="es">
+
+<head>
+
+<meta charset="UTF-8">
+
+<meta
+  name="viewport"
+  content="width=device-width, initial-scale=1.0"
+>
+
+<title>Nota de venta</title>
+
+<style>
+
+@page {
+  size: A4;
+  margin: 0;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background: #e5e7eb;
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 11px;
+  color: #19385f;
+
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+/* HERRAMIENTAS */
+
+.herramientas {
+  width: 210mm;
+  max-width: 100%;
+  margin: 20px auto;
+  background: #ffffff;
+  padding: 14px 18px;
+  border-radius: 10px;
+
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 15px;
+}
+
+.herramientas strong {
+  font-size: 14px;
+}
+
+.herramientas button {
+  background: #2563eb;
+  color: white;
+  border: none;
+  border-radius: 8px;
+  padding: 12px 18px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: bold;
+}
+
+/* PÁGINA */
+
+.pagina {
+  width: 210mm;
+  min-height: 297mm;
+  margin: 0 auto 20px;
+  padding: 12mm 15mm 18mm;
+  background: #ffffff;
+
+  display: flex;
+  flex-direction: column;
+
+  box-shadow:
+    0 4px 18px rgba(0,0,0,0.12);
+}
+
+.barra-superior {
+  width: 100%;
+  height: 7px;
+  background: #2563eb;
+  margin-bottom: 18px;
+}
+
+/* LABORATORIO */
+
+.laboratorio {
+  background: #f4f7fb;
+  border: 1px solid #dce5ef;
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.laboratorio td {
+  padding: 13px 15px;
+  vertical-align: middle;
+}
+
+.logo-celda {
+  width: 125px;
+  text-align: center;
+}
+
+.logo {
+  width: 65px;
+  height: 90px;
+  object-fit: contain;
+}
+
+.logo-defecto {
+  width: 65px;
+  height: 65px;
+  line-height: 65px;
+  background: white;
+  color: #2563eb;
+  font-size: 48px;
+  font-weight: bold;
+  text-align: center;
+  margin: auto;
+}
+
+.laboratorio-nombre {
+  color: #2563eb;
+  font-size: 17px;
+  font-weight: bold;
+  margin-bottom: 10px;
+}
+
+.laboratorio-dato {
+  font-size: 10px;
+  color: #334155;
+  margin: 4px 0;
+}
+
+/* TÍTULO */
+
+.titulo {
+  margin-top: 12px;
+  padding: 13px;
+  background: #2563eb;
+  color: #ffffff;
+  border-radius: 7px;
+  text-align: center;
+  font-size: 15px;
+  font-weight: bold;
+}
+
+/* TABLA PACIENTE */
+
+.tabla-paciente {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 18px;
+}
+
+.tabla-paciente th,
+.tabla-paciente td {
+  padding: 11px;
+  border: 1px solid #dce5ef;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.tabla-paciente th {
+  width: 15%;
+  background: #edf2f8;
+  color: #26364a;
+  font-size: 10px;
+  font-weight: bold;
+}
+
+.tabla-paciente td {
+  width: 35%;
+  font-size: 10px;
+}
+
+/* SECCIONES */
+
+.seccion-titulo {
+  background: #eaf2f8;
+  border-left: 10px solid #2563eb;
+  color: #2563eb;
+  font-size: 12px;
+  font-weight: bold;
+  margin-top: 23px;
+  margin-bottom: 13px;
+  padding: 10px 13px;
+}
+
+/* INFORMACIÓN DE VENTA */
+
+.tabla-venta-info {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.tabla-venta-info th,
+.tabla-venta-info td {
+  padding: 12px;
+  border: 1px solid #dce5ef;
+  text-align: left;
+}
+
+.tabla-venta-info th {
+  width: 25%;
+  background: #edf2f8;
+  font-size: 10px;
+}
+
+.tabla-venta-info td {
+  width: 75%;
+  font-size: 10px;
+}
+
+/* DETALLE DE ANÁLISIS */
+
+.tabla-detalle {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.tabla-detalle thead {
+  display: table-header-group;
+}
+
+.tabla-detalle th {
+  background: #2563eb;
+  color: white;
+  padding: 12px 10px;
+  text-align: left;
+  font-size: 10px;
+  border: 1px solid #dce5ef;
+}
+
+.tabla-detalle td {
+  padding: 12px 10px;
+  background: #f4f7fb;
+  border: 1px solid #dce5ef;
+  color: #334155;
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
+
+.tabla-detalle th:nth-child(1) {
+  width: 42%;
+}
+
+.tabla-detalle th:nth-child(2) {
+  width: 19%;
+}
+
+.tabla-detalle th:nth-child(3) {
+  width: 19%;
+}
+
+.tabla-detalle th:nth-child(4) {
+  width: 20%;
+}
+
+.centro {
+  text-align: center;
+}
+
+.derecha {
+  text-align: right;
+}
+
+/* TOTAL */
+
+.total-fila {
+  margin-top: 38px;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.total-caja {
+  background: #eaf2f8;
+  color: #2563eb;
+  padding: 24px 26px;
+  border-radius: 12px;
+  min-width: 275px;
+  text-align: right;
+  font-size: 18px;
+  font-weight: bold;
+}
+
+/* PIE */
+
+.pie {
+  margin-top: auto;
+  border-top: 1px solid #dce5ef;
+  padding-top: 13px;
+  color: #64748b;
+  font-size: 9px;
+}
+
+.pie-fila {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.pie-centro {
+  text-align: center;
+  margin-top: 10px;
+}
+
+/* IMPRESIÓN */
+
+@media print {
+  html,
+  body {
+    background: white !important;
+  }
+
+  .herramientas {
+    display: none !important;
+  }
+
+  .pagina {
+    margin: 0 !important;
+    box-shadow: none !important;
+  }
+
+  .barra-superior,
+  .titulo,
+  .seccion-titulo,
+  .tabla-detalle th,
+  .total-caja {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  tr {
+    page-break-inside: avoid;
+  }
+}
+
+</style>
+
+</head>
+
+<body>
+
+<div class="herramientas">
+  <strong>Nota de venta</strong>
+
+  <button onclick="window.print()">
+    Guardar PDF / Imprimir
+  </button>
+</div>
+
+<div class="pagina">
+
+  <div class="barra-superior"></div>
+
+  <table class="laboratorio">
+    <tr>
+      <td class="logo-celda">
+        ${logoHTML}
+      </td>
+
+      <td>
+        <div class="laboratorio-nombre">
+          ${htmlValor(nombreLaboratorio)}
+        </div>
+
+        <div class="laboratorio-dato">
+          ${htmlValor(direccion)}
+        </div>
+
+        <div class="laboratorio-dato">
+          Tel.: ${htmlValor(telefono)}
+        </div>
+
+        <div class="laboratorio-dato">
+          ${htmlValor(correo)}
+        </div>
+      </td>
+    </tr>
+  </table>
+
+  <div class="titulo">
+    NOTA DE VENTA
+  </div>
+
+  <!-- DATOS DEL PACIENTE -->
+
+  <table class="tabla-paciente">
+
+    <tr>
+      <th>PACIENTE</th>
+      <td>${htmlValor(paciente.nombre)}</td>
+
+      <th>EDAD</th>
+      <td>${htmlValor(edad)}</td>
+    </tr>
+
+    <tr>
+      <th>CI</th>
+      <td>${htmlValor(paciente.ci)}</td>
+
+      <th>SEXO</th>
+      <td>${htmlValor(paciente.sexo)}</td>
+    </tr>
+
+    <tr>
+      <th>CORREO</th>
+      <td>${htmlValor(paciente.correo)}</td>
+
+      <th>FECHA</th>
+      <td>${htmlValor(fechaDocumento)}</td>
+    </tr>
+
+  </table>
+
+  <!-- INFORMACIÓN DE VENTA -->
+
+  <div class="seccion-titulo">
+    INFORMACIÓN DE LA VENTA
+  </div>
+
+  <table class="tabla-venta-info">
+    <tr>
+      <th>MÉTODO DE PAGO</th>
+      <td>${htmlValor(metodoPago)}</td>
+    </tr>
+
+    <tr>
+      <th>ESTADO</th>
+      <td>${htmlValor(estado)}</td>
+    </tr>
+
+    <tr>
+      <th>FECHA</th>
+      <td>${htmlValor(fecha)}</td>
+    </tr>
+  </table>
+
+  <!-- DETALLE DE ANÁLISIS -->
+
+  <div class="seccion-titulo">
+    DETALLE DE ANÁLISIS
+  </div>
+
+  <table class="tabla-detalle">
+
+    <thead>
+      <tr>
+        <th>ANÁLISIS</th>
+        <th>CANTIDAD</th>
+        <th>PRECIO</th>
+        <th>SUBTOTAL</th>
+      </tr>
+    </thead>
+
+    <tbody>
+      ${filas}
+    </tbody>
+
+  </table>
+
+  <!-- TOTAL -->
+
+  <div class="total-fila">
+    <div class="total-caja">
+      TOTAL: ${moneda(total)}
+    </div>
+  </div>
+
+  <!-- PIE -->
+
+  <footer class="pie">
+
+    <div class="pie-fila">
+      <span>
+        ${htmlValor(nombreLaboratorio)}
+      </span>
+
+      <span>
+        Impreso:
+        ${escaparHTML(fechaImpresion)}
+      </span>
+    </div>
+
+    <div class="pie-centro">
+      Documento generado con la información
+      registrada en el sistema.
+    </div>
+
+  </footer>
+
+</div>
+
+</body>
+</html>
+`;
+}
+
+// =====================================================
+// PDF CLÍNICO
+// =====================================================
+
+function construirHTMLResultado(
+  informe: InformeClinico,
+  logoURL: string
+): string {
+  const parametros = parametrosInforme(informe);
+
+  const filas = parametros
+    .map((parametro) => {
+      const referencia = [
+        texto(parametro.referencia),
+        texto(parametro.unidad),
+      ]
+        .filter(Boolean)
+        .join(" ");
+
+      return `
+        <tr>
+          <td>${htmlValor(parametro.nombre)}</td>
+
+          <td class="centro">
+            ${htmlValor(
+              texto(parametro.valor) ||
+                "Sin resultado registrado"
+            )}
+          </td>
+
+          <td class="centro">
+            ${htmlValor(referencia)}
+          </td>
+        </tr>
+      `;
+    })
+    .join("");
+
+  const logoHTML = logoURL
+    ? `
+      <img
+        src="${escaparHTML(logoURL)}"
+        class="logo"
+        alt="Logo del laboratorio"
+      />
+    `
+    : `<div class="logo-defecto">+</div>`;
+
+  return `
+<!DOCTYPE html>
+<html lang="es">
+
+<head>
+<meta charset="UTF-8">
+
+<title>Informe de resultados clínicos</title>
+
+<style>
+
+@page {
+  size: A4;
+  margin: 0;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: #e5e7eb;
+  color: #19385f;
+  font-family: Arial, sans-serif;
+  font-size: 11px;
+
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+.herramientas {
+  padding: 15px;
+  text-align: center;
+  background: #ffffff;
+}
+
+.herramientas button {
+  background: #2563eb;
+  color: white;
+  padding: 12px 20px;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.pagina {
+  background: #ffffff;
+  width: 210mm;
+  min-height: 297mm;
+  margin: 20px auto;
+  padding: 14mm 15mm 18mm;
+}
+
+.barra {
+  height: 7px;
+  background: #2563eb;
+  margin-bottom: 17px;
+}
+
+.laboratorio {
+  background: #f4f7fb;
+  padding: 16px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 25px;
+}
+
+.logo {
+  width: 75px;
+  height: 90px;
+  object-fit: contain;
+}
+
+.logo-defecto {
+  width: 70px;
+  height: 70px;
+  background: white;
+  color: #2563eb;
+  text-align: center;
+  line-height: 70px;
+  font-size: 50px;
+}
+
+.laboratorio h2 {
+  color: #2563eb;
+  margin: 0 0 9px;
+}
+
+.laboratorio p {
+  margin: 4px 0;
+}
+
+.titulo {
+  background: #2563eb;
+  color: white;
+  padding: 13px;
+  text-align: center;
+  font-size: 16px;
+  font-weight: bold;
+  margin-top: 12px;
+}
+
+.tabla-datos {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 20px;
+}
+
+.tabla-datos th,
+.tabla-datos td {
+  border: 1px solid #dce5ef;
+  padding: 11px;
+  text-align: left;
+}
+
+.tabla-datos th {
+  background: #edf2f8;
+  width: 15%;
+}
+
+.tabla-datos td {
+  width: 35%;
+}
+
+.seccion {
+  margin-top: 25px;
+  margin-bottom: 15px;
+  padding: 10px;
+  background: #eaf2f8;
+  border-left: 10px solid #2563eb;
+  color: #2563eb;
+  font-weight: bold;
+}
+
+.titulo-resultados {
+  color: #2563eb;
+  font-size: 15px;
+  font-weight: bold;
+  margin-top: 28px;
+}
+
+.nombre-analisis {
+  font-size: 14px;
+  font-weight: bold;
+  margin-top: 25px;
+  margin-bottom: 20px;
+}
+
+.tabla-resultados {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.tabla-resultados th,
+.tabla-resultados td {
+  padding: 13px;
+  border-bottom: 1px solid #dce5ef;
+  text-align: left;
+}
+
+.centro {
+  text-align: center !important;
+}
+
+.observaciones {
+  margin-top: 30px;
+  line-height: 1.8;
+}
+
+.validacion {
+  margin-top: 45px;
+  padding-top: 12px;
+  border-top: 1px solid #dce5ef;
+  display: flex;
+  justify-content: space-between;
+}
+
+@media print {
+  .herramientas {
+    display: none;
+  }
+
+  .pagina {
+    margin: 0;
+  }
+}
+
+</style>
+</head>
+
+<body>
+
+<div class="herramientas">
+  <button onclick="window.print()">
+    Guardar PDF / Imprimir
+  </button>
+</div>
+
+<div class="pagina">
+
+  <div class="barra"></div>
+
+  <div class="laboratorio">
+
+    ${logoHTML}
+
+    <div>
+      <h2>
+        ${htmlValor(informe.laboratorioNombre)}
+      </h2>
+
+      <p>
+        ${htmlValor(informe.laboratorioDireccion)}
+      </p>
+
+      <p>
+        Tel.: ${htmlValor(informe.laboratorioTelefono)}
+      </p>
+
+      <p>
+        ${htmlValor(informe.laboratorioCorreo)}
+      </p>
+    </div>
+
+  </div>
+
+  <div class="titulo">
+    INFORME DE RESULTADOS CLÍNICOS
+  </div>
+
+  <table class="tabla-datos">
+
+    <tr>
+      <th>PACIENTE</th>
+      <td>${htmlValor(informe.pacienteNombre)}</td>
+
+      <th>EDAD</th>
+      <td>${htmlValor(informe.pacienteEdad)}</td>
+    </tr>
+
+    <tr>
+      <th>CI</th>
+      <td>${htmlValor(informe.pacienteCI)}</td>
+
+      <th>SEXO</th>
+      <td>${htmlValor(informe.pacienteSexo)}</td>
+    </tr>
+
+    <tr>
+      <th>CORREO</th>
+      <td>${htmlValor(informe.pacienteCorreo)}</td>
+
+      <th>FECHA</th>
+      <td>${htmlValor(informe.fechaValidacion)}</td>
+    </tr>
+
+  </table>
+
+  <div class="seccion">
+    INFORMACIÓN DE LA ORDEN
+  </div>
+
+  <table class="tabla-datos">
+
+    <tr>
+      <th>REGISTRO</th>
+      <td>${htmlValor(informe.fechaRegistro)}</td>
+
+      <th>VALIDACIÓN</th>
+      <td>${htmlValor(informe.fechaValidacion)}</td>
+    </tr>
+
+    <tr>
+      <th>ESTADO</th>
+      <td>${htmlValor(informe.estado)}</td>
+
+      <th>ANÁLISIS</th>
+      <td>1</td>
+    </tr>
+
+  </table>
+
+  <div class="titulo-resultados">
+    RESULTADOS DE LABORATORIO
+  </div>
+
+  <div class="nombre-analisis">
+    ${htmlValor(informe.analisisNombre)}
+  </div>
+
+  <table class="tabla-resultados">
+
+    <thead>
+      <tr>
+        <th>PARÁMETROS</th>
+        <th>RESULTADOS</th>
+        <th>VALORES DE REFERENCIA</th>
+      </tr>
+    </thead>
+
+    <tbody>
+      ${filas}
+    </tbody>
+
+  </table>
+
+  <div class="observaciones">
+    <b>Observaciones:</b>
+
+    <p>
+      ${htmlValor(informe.observaciones)}
+    </p>
+  </div>
+
+  <div class="validacion">
+    <span>
+      Validado por:
+      ${htmlValor(informe.validadoPorNombre)}
+    </span>
+
+    <span>
+      Fecha:
+      ${htmlValor(informe.fechaValidacion)}
+    </span>
+  </div>
+
+</div>
+
+</body>
+</html>
+`;
+}
+
+// =====================================================
+// ABRIR PDF EN WEB
+// =====================================================
+
+function abrirVentanaPDF(): Window {
+  if (typeof window === "undefined") {
+    throw new Error(
+      "El navegador no está disponible."
+    );
+  }
+
+  const ventana = window.open("", "_blank");
+
+  if (!ventana) {
+    throw new Error(
+      "El navegador bloqueó la pestaña del PDF. " +
+      "Permite ventanas emergentes en localhost."
+    );
+  }
+
+  ventana.document.open();
+
+  ventana.document.write(`
     <!DOCTYPE html>
     <html lang="es">
       <head>
         <meta charset="UTF-8">
-
-        <style>
-          @page {
-            size: A4;
-            margin: 18mm;
-          }
-
-          body {
-            font-family: Arial, sans-serif;
-            color: #17345B;
-            font-size: 12px;
-          }
-
-          header {
-            background: #19385F;
-            color: white;
-            padding: 20px;
-            margin-bottom: 20px;
-          }
-
-          h1 {
-            margin: 0;
-          }
-
-          h2 {
-            border-bottom: 2px solid #2563EB;
-            padding-bottom: 10px;
-          }
-
-          section {
-            border: 1px solid #D6E4F5;
-            border-radius: 8px;
-            padding: 15px;
-            margin-bottom: 15px;
-            page-break-inside: avoid;
-          }
-
-          table {
-            width: 100%;
-            border-collapse: collapse;
-          }
-
-          th, td {
-            border: 1px solid #D6E4F5;
-            padding: 9px;
-            text-align: left;
-          }
-
-          th {
-            background: #E8F0FC;
-          }
-        </style>
+        <title>Preparando PDF</title>
       </head>
 
-      <body>
-        <header>
-          <h1>LABORATORIO CLÍNICO</h1>
-        </header>
-
-        ${contenido}
+      <body style="
+        font-family: Arial;
+        padding: 40px;
+        color: #19385f;
+      ">
+        <h2>Preparando documento...</h2>
       </body>
     </html>
-  `;
+  `);
+
+  ventana.document.close();
+
+  return ventana;
 }
 
-// ======================================================
-// COMPONENTE PRINCIPAL
-// ======================================================
+function mostrarPDFWeb(
+  ventana: Window,
+  html: string
+): void {
+  if (ventana.closed) {
+    throw new Error(
+      "La pestaña del PDF fue cerrada."
+    );
+  }
+
+  ventana.document.open();
+  ventana.document.write(html);
+  ventana.document.close();
+  ventana.focus();
+}
+
+// =====================================================
+// GENERAR PDF NATIVO
+// =====================================================
+
+async function generarPDFNativo(
+  html: string
+): Promise<void> {
+  const archivo = await Print.printToFileAsync({
+    html,
+    width: 595,
+    height: 842,
+  });
+
+  if (await Sharing.isAvailableAsync()) {
+    await Sharing.shareAsync(archivo.uri, {
+      mimeType: "application/pdf",
+      dialogTitle: "Guardar PDF",
+      UTI: "com.adobe.pdf",
+    });
+  } else {
+    await Print.printAsync({ html });
+  }
+}
+
+// =====================================================
+// PANTALLA PRINCIPAL
+// =====================================================
 
 export default function ResultadosNotasVenta() {
   const router = useRouter();
 
   const { width } = useWindowDimensions();
 
-  const pantallaPequena = width < 620;
-
   const [laboratorioId, setLaboratorioId] =
     useState("");
+
+  const [laboratorio, setLaboratorio] =
+    useState<Registro | null>(null);
 
   const [pacientes, setPacientes] =
     useState<Paciente[]>([]);
 
-  const [pacienteSeleccionado, setPacienteSeleccionado] =
-    useState<Paciente | null>(null);
+  const [
+    pacienteSeleccionado,
+    setPacienteSeleccionado,
+  ] = useState<Paciente | null>(null);
 
   const [resultados, setResultados] =
     useState<Registro[]>([]);
@@ -1382,8 +2194,10 @@ export default function ResultadosNotasVenta() {
   const [modal, setModal] =
     useState<ModalActual>(null);
 
-  const [detalleResultado, setDetalleResultado] =
-    useState<DetalleResultado | null>(null);
+  const [
+    informeCompleto,
+    setInformeCompleto,
+  ] = useState<InformeClinico | null>(null);
 
   const [cargando, setCargando] =
     useState(true);
@@ -1400,9 +2214,9 @@ export default function ResultadosNotasVenta() {
   const [error, setError] =
     useState("");
 
-  // ====================================================
-  // AUTENTICACIÓN
-  // ====================================================
+  // ===================================================
+  // CARGAR USUARIO, LABORATORIO Y PACIENTES
+  // ===================================================
 
   useEffect(() => {
     let activo = true;
@@ -1422,24 +2236,24 @@ export default function ResultadosNotasVenta() {
         try {
           setCargando(true);
 
-          const referencia = doc(
-            db,
-            "usuarios",
-            usuarioFirebase.uid
+          const snapshot = await getDoc(
+            doc(
+              db,
+              "usuarios",
+              usuarioFirebase.uid
+            )
           );
 
-          const documento = await getDoc(referencia);
-
-          if (!documento.exists()) {
+          if (!snapshot.exists()) {
             throw new Error(
               "No se encontró el usuario."
             );
           }
 
-          const datos = documento.data();
+          const datosUsuario = snapshot.data();
 
-          const id = convertirTexto(
-            datos.laboratorioId
+          const id = texto(
+            datosUsuario.laboratorioId
           );
 
           if (!id) {
@@ -1448,40 +2262,42 @@ export default function ResultadosNotasVenta() {
             );
           }
 
-          const registros = await consultarColeccion(
-            "pacientes",
-            id
-          );
+          const [
+            laboratorioActual,
+            listaPacientes,
+          ] = await Promise.all([
+            leerDocumento("laboratorios", id),
+            consultarColeccion("pacientes", id),
+          ]);
 
-          const lista = registros.map((registro) => ({
-            id: registro.id,
-            nombre: nombrePaciente(registro),
-            ci: obtenerCampo(
-              registro,
-              ["ci", "carnetIdentidad"],
-              ""
-            ),
-          }));
-
-          lista.sort((a, b) =>
-            a.nombre.localeCompare(b.nombre, "es")
-          );
-
-          if (!activo) return;
+          if (!activo) {
+            return;
+          }
 
           setLaboratorioId(id);
+          setLaboratorio(laboratorioActual);
+
+          const lista = listaPacientes.map(
+            obtenerPaciente
+          );
+
+          lista.sort((a, b) =>
+            a.nombre.localeCompare(
+              b.nombre,
+              "es"
+            )
+          );
+
           setPacientes(lista);
           setError("");
-        } catch (e) {
+        } catch (e: unknown) {
           if (activo) {
-            setError(
-              e instanceof Error
-                ? e.message
-                : "Error al cargar pacientes."
-            );
+            setError(obtenerError(e));
           }
         } finally {
-          if (activo) setCargando(false);
+          if (activo) {
+            setCargando(false);
+          }
         }
       }
     );
@@ -1492,9 +2308,9 @@ export default function ResultadosNotasVenta() {
     };
   }, []);
 
-  // ====================================================
+  // ===================================================
   // FILTRAR PACIENTES
-  // ====================================================
+  // ===================================================
 
   const pacientesFiltrados = useMemo(() => {
     const termino = normalizar(busqueda);
@@ -1510,320 +2326,312 @@ export default function ResultadosNotasVenta() {
     );
   }, [pacientes, busqueda]);
 
-  // ====================================================
+  // ===================================================
   // SELECCIONAR PACIENTE
-  // ====================================================
+  // ===================================================
 
   const seleccionarPaciente = async (
     paciente: Paciente
-  ) => {
+  ): Promise<void> => {
     setPacienteSeleccionado(paciente);
-    setCargandoPaciente(true);
     setResultados([]);
     setVentas([]);
+    setCargandoPaciente(true);
+    setError("");
 
     try {
-      const [listaResultados, listaVentas] =
-        await Promise.all([
-          consultarColeccion(
-            "resultados",
-            laboratorioId
-          ),
+      const consultas = await Promise.allSettled([
+        consultarColeccion(
+          "resultados",
+          laboratorioId
+        ),
 
-          consultarColeccion(
-            "ventas",
-            laboratorioId
-          ),
-        ]);
+        consultarColeccion(
+          "ventas",
+          laboratorioId
+        ),
+      ]);
 
-      setResultados(
-        ordenarRegistros(
-          listaResultados.filter((registro) =>
-            pertenecePaciente(
-              registro,
-              paciente.id
+      const resultadosConsulta = consultas[0];
+      const ventasConsulta = consultas[1];
+
+      if (
+        resultadosConsulta.status === "fulfilled"
+      ) {
+        setResultados(
+          ordenarRegistros(
+            resultadosConsulta.value.filter(
+              (registro) =>
+                pertenecePaciente(
+                  registro,
+                  paciente.id
+                )
             )
           )
-        )
-      );
+        );
+      } else {
+        setError(
+          obtenerError(
+            resultadosConsulta.reason
+          )
+        );
+      }
 
-      setVentas(
-        ordenarRegistros(
-          listaVentas.filter((registro) =>
-            pertenecePaciente(
-              registro,
-              paciente.id
+      if (ventasConsulta.status === "fulfilled") {
+        setVentas(
+          ordenarRegistros(
+            ventasConsulta.value.filter(
+              (registro) =>
+                pertenecePaciente(
+                  registro,
+                  paciente.id
+                )
             )
           )
-        )
-      );
-    } catch (e) {
-      mostrarError(
-        "Error",
-        e instanceof Error
-          ? e.message
-          : "No se pudieron cargar los registros."
-      );
+        );
+      } else {
+        console.warn(
+          "No se pudieron consultar las ventas:",
+          ventasConsulta.reason
+        );
+      }
     } finally {
       setCargandoPaciente(false);
     }
   };
 
-  // ====================================================
-  // ABRIR RESULTADO
-  // ====================================================
+  // ===================================================
+  // VER RESULTADO
+  // ===================================================
 
   const abrirResultado = async (
     resultado: Registro
-  ) => {
+  ): Promise<void> => {
     setModal({
       tipo: "resultado",
       registro: resultado,
     });
 
-    setDetalleResultado(null);
+    setInformeCompleto(null);
     setCargandoModal(true);
 
     try {
-      const analisisId = convertirTexto(
-        resultado.analisisId ??
-          resultado.idAnalisis
-      );
-
-      const muestraId = convertirTexto(
-        resultado.muestraId ??
-          resultado.idMuestra
-      );
-
-      const [analisis, muestra] =
-        await Promise.all([
-          leerDocumentoVariasColecciones(
-            ["analisis", "analisisClinicos"],
-            analisisId
-          ),
-
-          leerDocumento(
-            "muestras",
-            muestraId
-          ),
-        ]);
-
-      const parametrosResultado =
-        extraerParametros(resultado);
-
-      const parametrosAnalisis =
-        extraerParametros(analisis);
-
-      const parametrosMuestra =
-        extraerParametros(muestra);
-
-      // Buscar parámetros configurados en Firestore.
-      const parametrosConfigurados =
-        await buscarParametrosFirestore(
-          laboratorioId,
-          analisisId
+      const informe =
+        await obtenerInformeFinalizado(
+          resultado.id
         );
 
-      // Unir los parámetros que vienen de las
-      // distintas fuentes del sistema.
-      const combinados = unirParametros([
-        parametrosConfigurados,
-        parametrosAnalisis,
-        parametrosMuestra,
-        parametrosResultado,
-      ]);
-
-      // Completar rangos mediante nombre o ID.
-      const parametrosFinales = completarRangos(
-        combinados,
-        [
-          ...parametrosConfigurados,
-          ...parametrosAnalisis,
-          ...parametrosMuestra,
-        ]
-      );
-
-      // ==================================================
-      // VALIDACIÓN
-      // ==================================================
-
-      const validadorId = convertirTexto(
-        resultado.validadoPor ??
-          resultado.bioquimicoId ??
-          resultado.usuarioValidadorId
-      );
-
-      let validador = obtenerCampo(
-        resultado,
-        [
-          "validadoPorNombre",
-          "bioquimicoNombre",
-          "nombreValidador",
-        ],
-        ""
-      );
-
-      if (!validador && validadorId) {
-        const usuario = await leerDocumento(
-          "usuarios",
-          validadorId
+      if (
+        pacienteSeleccionado &&
+        informe.pacienteId &&
+        informe.pacienteId !==
+          pacienteSeleccionado.id
+      ) {
+        throw new Error(
+          "El resultado pertenece a otro paciente."
         );
-
-        if (usuario) {
-          validador = nombrePaciente(usuario);
-        }
       }
 
-      setDetalleResultado({
-        resultado,
-        analisis,
-        muestra,
-        parametros: parametrosFinales,
-        validador: validador || "No registrado",
-      });
-    } catch (e) {
+      setInformeCompleto(informe);
+    } catch (e: unknown) {
       mostrarError(
-        "Error",
-        e instanceof Error
-          ? e.message
-          : "No se pudo cargar el resultado."
+        "Error al consultar resultado",
+        obtenerError(e)
       );
-
-      setDetalleResultado({
-        resultado,
-        analisis: null,
-        muestra: null,
-        parametros: extraerParametros(resultado),
-        validador: "No registrado",
-      });
     } finally {
       setCargandoModal(false);
     }
   };
 
-  // ====================================================
-  // PDF
-  // ====================================================
+  // ===================================================
+  // VER NOTA DE VENTA
+  // ===================================================
 
-  const generarPDF = async (
-    tipo: "resultado" | "venta",
-    registro: Registro
-  ) => {
-    if (!pacienteSeleccionado || generandoPDF) {
+  const abrirVenta = (
+    venta: Registro
+  ): void => {
+    setModal({
+      tipo: "venta",
+      registro: venta,
+    });
+  };
+
+  // ===================================================
+  // DESCARGAR PDF VENTA
+  // ===================================================
+
+  const descargarPDFVenta = async (
+    venta: Registro
+  ): Promise<void> => {
+    if (
+      !pacienteSeleccionado ||
+      generandoPDF
+    ) {
       return;
+    }
+
+    let ventana: Window | null = null;
+
+    if (Platform.OS === "web") {
+      try {
+        ventana = abrirVentanaPDF();
+      } catch (e: unknown) {
+        mostrarError(
+          "Error al abrir PDF",
+          obtenerError(e)
+        );
+
+        return;
+      }
     }
 
     try {
       setGenerandoPDF(true);
 
-      const html = construirHTML(
-        tipo,
-        registro,
+      const laboratorioActual =
+        laboratorio ||
+        await leerDocumento(
+          "laboratorios",
+          laboratorioId
+        );
+
+      const logoOriginal = primero(
+        laboratorioActual?.logoURL,
+        laboratorioActual?.logoUrl,
+        laboratorioActual?.logo,
+        laboratorioActual?.logoLaboratorio,
+        venta.laboratorioLogo
+      );
+
+      const logoURL = await obtenerLogo(
+        logoOriginal
+      );
+
+      const html = construirHTMLVenta(
+        venta,
         pacienteSeleccionado,
-        tipo === "resultado"
-          ? detalleResultado
-          : null
+        laboratorioActual,
+        logoURL
       );
 
       if (Platform.OS === "web") {
-        if (typeof window === "undefined") {
-          throw new Error(
-            "El navegador no está disponible."
-          );
-        }
-
-        const ventana = window.open("", "_blank");
-
         if (!ventana) {
           throw new Error(
-            "El navegador bloqueó la ventana emergente."
+            "No se pudo abrir el PDF."
           );
         }
 
-        ventana.document.open();
-        ventana.document.write(html);
-        ventana.document.close();
-
-        let impreso = false;
-
-        const imprimir = () => {
-          if (impreso || ventana.closed) return;
-
-          impreso = true;
-          ventana.focus();
-          ventana.print();
-        };
-
-        ventana.addEventListener(
-          "load",
-          imprimir,
-          { once: true }
-        );
-
-        setTimeout(imprimir, 700);
+        mostrarPDFWeb(ventana, html);
 
         return;
       }
 
-      const archivo = await Print.printToFileAsync({
-        html,
-      });
-
-      if (!archivo.uri) {
-        throw new Error(
-          "No se pudo generar el PDF."
-        );
-      }
-
-      const disponible =
-        await Sharing.isAvailableAsync();
-
-      if (disponible) {
-        await Sharing.shareAsync(archivo.uri, {
-          mimeType: "application/pdf",
-          dialogTitle: "Guardar PDF",
-          UTI: "com.adobe.pdf",
-        });
-      } else {
-        mostrarError(
-          "PDF generado",
-          archivo.uri
-        );
-      }
-    } catch (e) {
+      await generarPDFNativo(html);
+    } catch (e: unknown) {
       mostrarError(
-        "Error al generar PDF",
-        e instanceof Error
-          ? e.message
-          : "No se pudo generar el PDF."
+        "Error al generar nota de venta",
+        obtenerError(e)
       );
+
+      if (ventana && !ventana.closed) {
+        ventana.close();
+      }
     } finally {
       setGenerandoPDF(false);
     }
   };
 
-  // ====================================================
-  // VOLVER
-  // ====================================================
+  // ===================================================
+  // DESCARGAR PDF CLÍNICO
+  // ===================================================
 
-  const volverPacientes = () => {
+  const descargarPDFResultado = async (): Promise<void> => {
+    if (
+      !informeCompleto ||
+      generandoPDF
+    ) {
+      return;
+    }
+
+    let ventana: Window | null = null;
+
+    if (Platform.OS === "web") {
+      try {
+        ventana = abrirVentanaPDF();
+      } catch (e: unknown) {
+        mostrarError(
+          "Error al abrir PDF",
+          obtenerError(e)
+        );
+
+        return;
+      }
+    }
+
+    try {
+      setGenerandoPDF(true);
+
+      const logo = await obtenerLogo(
+        informeCompleto.laboratorioLogo
+      );
+
+      const html = construirHTMLResultado(
+        informeCompleto,
+        logo
+      );
+
+      if (Platform.OS === "web") {
+        if (!ventana) {
+          throw new Error(
+            "No se pudo abrir el informe."
+          );
+        }
+
+        mostrarPDFWeb(
+          ventana,
+          html
+        );
+
+        return;
+      }
+
+      await generarPDFNativo(html);
+    } catch (e: unknown) {
+      mostrarError(
+        "Error al generar PDF clínico",
+        obtenerError(e)
+      );
+
+      if (ventana && !ventana.closed) {
+        ventana.close();
+      }
+    } finally {
+      setGenerandoPDF(false);
+    }
+  };
+
+  // ===================================================
+  // VOLVER
+  // ===================================================
+
+  const volverPacientes = (): void => {
     setPacienteSeleccionado(null);
     setResultados([]);
     setVentas([]);
     setModal(null);
-    setDetalleResultado(null);
+    setInformeCompleto(null);
   };
 
-  // ====================================================
+  // ===================================================
   // CARGANDO
-  // ====================================================
+  // ===================================================
 
   if (cargando) {
     return (
       <View style={styles.centrado}>
         <ActivityIndicator
           size="large"
-          color="#2563EB"
+          color={C.azul}
         />
 
         <Text style={styles.textoCargando}>
@@ -1833,48 +2641,9 @@ export default function ResultadosNotasVenta() {
     );
   }
 
-  // ====================================================
-  // DATOS DEL MODAL
-  // ====================================================
-
-  const resultadoModal =
-    modal?.tipo === "resultado"
-      ? detalleResultado?.resultado ??
-        modal.registro
-      : null;
-
-  const analisisModal =
-    detalleResultado?.analisis;
-
-  const muestraModal =
-    detalleResultado?.muestra;
-
-  const parametrosModal =
-    detalleResultado?.parametros ?? [];
-
-  const campoRelacionado = (
-    principal: any,
-    secundario: any,
-    nombres: string[]
-  ): string => {
-    const primero = obtenerCampo(
-      principal,
-      nombres,
-      ""
-    );
-
-    return (
-      primero ||
-      obtenerCampo(
-        secundario,
-        nombres
-      )
-    );
-  };
-
-  // ====================================================
+  // ===================================================
   // INTERFAZ
-  // ====================================================
+  // ===================================================
 
   return (
     <View style={styles.contenedor}>
@@ -1882,10 +2651,14 @@ export default function ResultadosNotasVenta() {
         contentContainerStyle={styles.contenido}
         keyboardShouldPersistTaps="handled"
       >
+        {/* DASHBOARD */}
+
         <Boton
           titulo="← Volver al Dashboard"
           onPress={() => router.replace("/")}
         />
+
+        {/* ENCABEZADO */}
 
         <View style={styles.encabezado}>
           <Text style={styles.titulo}>
@@ -1893,18 +2666,22 @@ export default function ResultadosNotasVenta() {
           </Text>
 
           <Text style={styles.subtitulo}>
-            Consulta resultados clínicos, rangos de
-            referencia y notas de venta.
+            Consulta resultados clínicos,
+            rangos de referencia y notas de venta.
           </Text>
         </View>
 
-        {error ? (
+        {/* ERRORES */}
+
+        {Boolean(error) && (
           <View style={styles.errorContenedor}>
             <Text style={styles.errorTexto}>
               {error}
             </Text>
           </View>
-        ) : null}
+        )}
+
+        {/* LISTADO DE PACIENTES */}
 
         {!pacienteSeleccionado ? (
           <View style={styles.panel}>
@@ -1925,12 +2702,8 @@ export default function ResultadosNotasVenta() {
               {pacientesFiltrados.length}
             </Text>
 
-            {pacientesFiltrados.length === 0 ? (
-              <Text style={styles.sinDatos}>
-                No se encontraron pacientes.
-              </Text>
-            ) : (
-              pacientesFiltrados.map((paciente) => (
+            {pacientesFiltrados.map(
+              (paciente) => (
                 <View
                   key={paciente.id}
                   style={styles.tarjeta}
@@ -1940,18 +2713,19 @@ export default function ResultadosNotasVenta() {
                   </Text>
 
                   <Text style={styles.dato}>
-                    CI:{" "}
-                    {paciente.ci || "No registrado"}
+                    CI: {mostrar(paciente.ci)}
                   </Text>
 
                   <Boton
                     titulo="Ver resultados y notas"
                     onPress={() =>
-                      seleccionarPaciente(paciente)
+                      void seleccionarPaciente(
+                        paciente
+                      )
                     }
                   />
                 </View>
-              ))
+              )
             )}
           </View>
         ) : (
@@ -1964,28 +2738,28 @@ export default function ResultadosNotasVenta() {
               />
             </View>
 
+            {/* PACIENTE */}
+
             <View style={styles.panel}>
               <Text style={styles.nombreGrande}>
                 {pacienteSeleccionado.nombre}
               </Text>
 
               <Text style={styles.dato}>
-                CI:{" "}
-                {pacienteSeleccionado.ci ||
-                  "No registrado"}
+                CI: {mostrar(pacienteSeleccionado.ci)}
+              </Text>
+
+              <Text style={styles.dato}>
+                Edad: {edadPaciente(pacienteSeleccionado)}
               </Text>
             </View>
 
             {cargandoPaciente ? (
               <View style={styles.panel}>
                 <ActivityIndicator
-                  color="#2563EB"
                   size="large"
+                  color={C.azul}
                 />
-
-                <Text style={styles.textoCargando}>
-                  Cargando información...
-                </Text>
               </View>
             ) : (
               <>
@@ -2001,41 +2775,48 @@ export default function ResultadosNotasVenta() {
                       No hay resultados registrados.
                     </Text>
                   ) : (
-                    resultados.map((resultado) => (
-                      <View
-                        key={resultado.id}
-                        style={styles.tarjeta}
-                      >
-                        <Text style={styles.nombre}>
-                          {nombreAnalisis(resultado)}
-                        </Text>
+                    resultados.map(
+                      (resultado) => (
+                        <View
+                          key={resultado.id}
+                          style={styles.tarjeta}
+                        >
+                          <Text style={styles.nombre}>
+                            {nombreAnalisis(
+                              resultado
+                            )}
+                          </Text>
 
-                        <Text style={styles.dato}>
-                          Estado:{" "}
-                          {estadoResultado(resultado)}
-                        </Text>
+                          <Text style={styles.dato}>
+                            Estado:{" "}
+                            {estadoResultado(
+                              resultado
+                            )}
+                          </Text>
 
-                        <Text style={styles.dato}>
-                          Fecha:{" "}
-                          {mostrarFecha(
-                            resultado.fechaValidacion ??
-                              resultado.fechaRegistro ??
-                              resultado.createdAt
-                          )}
-                        </Text>
+                          <Text style={styles.dato}>
+                            Fecha:{" "}
+                            {mostrarFecha(
+                              resultado.fechaValidacion ??
+                                resultado.fechaRegistro
+                            )}
+                          </Text>
 
-                        <Boton
-                          titulo="Ver resultado"
-                          onPress={() =>
-                            abrirResultado(resultado)
-                          }
-                        />
-                      </View>
-                    ))
+                          <Boton
+                            titulo="Ver resultado"
+                            onPress={() =>
+                              void abrirResultado(
+                                resultado
+                              )
+                            }
+                          />
+                        </View>
+                      )
+                    )
                   )}
                 </View>
 
-                {/* VENTAS */}
+                {/* NOTAS DE VENTA */}
 
                 <View style={styles.panel}>
                   <Text style={styles.panelTitulo}>
@@ -2053,19 +2834,25 @@ export default function ResultadosNotasVenta() {
                         style={styles.tarjeta}
                       >
                         <Text style={styles.nombre}>
-                          {obtenerItemsVenta(venta)
-                            .map((item) => item.nombre)
+                          {obtenerItemsVenta(
+                            venta
+                          )
+                            .map(
+                              (item) => item.nombre
+                            )
                             .join(", ")}
                         </Text>
 
                         <Text style={styles.dato}>
-                          Fecha: {fechaRegistro(venta)}
+                          Fecha: {fechaVenta(venta)}
                         </Text>
 
                         <Text style={styles.dato}>
                           Total:{" "}
                           {moneda(
-                            obtenerTotalVenta(venta)
+                            obtenerTotalVenta(
+                              venta
+                            )
                           )}
                         </Text>
 
@@ -2073,19 +2860,20 @@ export default function ResultadosNotasVenta() {
                           <Boton
                             titulo="Ver nota de venta"
                             onPress={() =>
-                              setModal({
-                                tipo: "venta",
-                                registro: venta,
-                              })
+                              abrirVenta(venta)
                             }
                           />
 
                           <Boton
-                            titulo="Descargar PDF"
+                            titulo={
+                              generandoPDF
+                                ? "Generando PDF..."
+                                : "Descargar PDF"
+                            }
                             secundario
+                            disabled={generandoPDF}
                             onPress={() =>
-                              generarPDF(
-                                "venta",
+                              void descargarPDFVenta(
                                 venta
                               )
                             }
@@ -2101,15 +2889,14 @@ export default function ResultadosNotasVenta() {
         )}
       </ScrollView>
 
-      {/* ================================================= */}
-      {/* MODAL                                             */}
-      {/* ================================================= */}
+      {/* ========================================== */}
+      {/* MODAL */}
+      {/* ========================================== */}
 
       <Modal
         visible={modal !== null}
         transparent
         animationType="fade"
-        statusBarTranslucent
         onRequestClose={() => setModal(null)}
       >
         <View style={styles.modalFondo}>
@@ -2119,7 +2906,7 @@ export default function ResultadosNotasVenta() {
               {
                 width: Math.min(
                   Math.max(width - 24, 280),
-                  668
+                  1050
                 ),
               },
             ]}
@@ -2127,7 +2914,7 @@ export default function ResultadosNotasVenta() {
             <View style={styles.modalEncabezado}>
               <Text style={styles.modalTitulo}>
                 {modal?.tipo === "resultado"
-                  ? "Detalle completo del resultado clínico"
+                  ? "Detalle del resultado clínico"
                   : "Detalle de la nota de venta"}
               </Text>
 
@@ -2135,7 +2922,7 @@ export default function ResultadosNotasVenta() {
                 style={styles.botonCerrarX}
                 onPress={() => setModal(null)}
               >
-                <Text style={styles.botonCerrarXTexto}>
+                <Text style={styles.cerrarTexto}>
                   ×
                 </Text>
               </Pressable>
@@ -2147,310 +2934,290 @@ export default function ResultadosNotasVenta() {
                 styles.modalScrollContenido
               }
             >
-              {cargandoModal &&
-              modal?.tipo === "resultado" ? (
+              {/* CARGANDO RESULTADO */}
+
+              {modal?.tipo === "resultado" &&
+              cargandoModal ? (
                 <View style={styles.cargandoModal}>
                   <ActivityIndicator
                     size="large"
-                    color="#2563EB"
+                    color={C.azul}
                   />
-
-                  <Text style={styles.textoCargando}>
-                    Cargando información clínica...
-                  </Text>
                 </View>
               ) : null}
 
-              {/* ======================================= */}
-              {/* RESULTADO CLÍNICO                       */}
-              {/* ======================================= */}
+              {/* RESULTADO CLÍNICO */}
 
               {modal?.tipo === "resultado" &&
-              resultadoModal &&
+              informeCompleto &&
               !cargandoModal ? (
                 <>
-                  {/* 1. PACIENTE */}
+                  <Text style={styles.seccionPrincipal}>
+                    Información del paciente
+                  </Text>
 
-                  <Seccion titulo="1. Información del paciente">
-                    <Fila>
-                      <Campo
-                        etiqueta="Paciente"
-                        valor={
-                          pacienteSeleccionado?.nombre ??
-                          "No registrado"
-                        }
-                      />
-
-                      <Campo
-                        etiqueta="CI"
-                        valor={
-                          pacienteSeleccionado?.ci ??
-                          "No registrado"
-                        }
-                      />
-                    </Fila>
-                  </Seccion>
-
-                  {/* 2. ANÁLISIS */}
-
-                  <Seccion titulo="2. Información del análisis">
-                    <Fila>
-                      <Campo
-                        etiqueta="Análisis"
-                        valor={campoRelacionado(
-                          resultadoModal,
-                          analisisModal,
-                          [
-                            "nombreAnalisis",
-                            "analisisNombre",
-                            "nombre",
-                          ]
-                        )}
-                      />
-
-                      <Campo
-                        etiqueta="Descripción"
-                        valor={campoRelacionado(
-                          analisisModal,
-                          resultadoModal,
-                          [
-                            "descripcion",
-                            "descripcionAnalisis",
-                          ]
-                        )}
-                      />
-                    </Fila>
-                  </Seccion>
-
-                  {/* 3. MUESTRA */}
-
-                  <Seccion titulo="3. Información de la muestra">
-                    <Fila>
-                      <Campo
-                        etiqueta="Tipo de muestra"
-                        valor={campoRelacionado(
-                          muestraModal,
-                          resultadoModal,
-                          ["tipoMuestra", "tipo"]
-                        )}
-                      />
-
-                      <Campo
-                        etiqueta="Estado de muestra"
-                        valor={campoRelacionado(
-                          muestraModal,
-                          resultadoModal,
-                          ["estadoMuestra", "estado"]
-                        )}
-                      />
-
-                      <Campo
-                        etiqueta="Fecha de toma"
-                        valor={mostrarFecha(
-                          muestraModal?.fechaToma ??
-                            muestraModal?.fechaRegistro ??
-                            resultadoModal.fechaToma
-                        )}
-                      />
-                    </Fila>
-                  </Seccion>
-
-                  {/* 4. RESULTADO */}
-
-                  <Seccion titulo="4. Resultado clínico">
-                    <Fila>
-                      <Campo
-                        etiqueta="Valor registrado"
-                        valor={obtenerCampo(
-                          resultadoModal,
-                          [
-                            "valorResultado",
-                            "resultado",
-                            "valor",
-                          ]
-                        )}
-                      />
-
-                      <Campo
-                        etiqueta="Unidad"
-                        valor={obtenerCampo(
-                          resultadoModal,
-                          [
-                            "unidad",
-                            "unidadMedida",
-                          ]
-                        )}
-                      />
-
-                      <Campo
-                        etiqueta="Rango de referencia"
-                        valor={
-                          rangoEsValido(
-                            extraerRango(resultadoModal)
-                          )
-                            ? extraerRango(resultadoModal)
-                            : "Ver rangos en los parámetros"
-                        }
-                      />
-
-                      <Campo
-                        etiqueta="Estado"
-                        valor={estadoResultado(
-                          resultadoModal
-                        )}
-                      />
-
-                      <Campo
-                        etiqueta="Fecha de registro"
-                        valor={fechaRegistro(
-                          resultadoModal
-                        )}
-                      />
-
-                      <Campo
-                        etiqueta="Observaciones"
-                        valor={obtenerCampo(
-                          resultadoModal,
-                          [
-                            "observaciones",
-                            "observacion",
-                          ]
-                        )}
-                      />
-                    </Fila>
-                  </Seccion>
-
-                  {/* =================================== */}
-                  {/* 5. PARÁMETROS                      */}
-                  {/* =================================== */}
-
-                  <Seccion titulo="5. Valores de los parámetros">
-                    <TablaParametros
-                      parametros={parametrosModal}
+                  <Fila>
+                    <Campo
+                      etiqueta="Paciente"
+                      valor={
+                        informeCompleto.pacienteNombre
+                      }
                     />
-                  </Seccion>
 
-                  {/* 6. VALIDACIÓN */}
+                    <Campo
+                      etiqueta="CI"
+                      valor={
+                        informeCompleto.pacienteCI
+                      }
+                    />
 
-                  <Seccion titulo="6. Validación del resultado">
-                    <Fila>
-                      <Campo
-                        etiqueta="Estado"
-                        valor={estadoResultado(
-                          resultadoModal
-                        )}
-                      />
+                    <Campo
+                      etiqueta="Correo"
+                      valor={
+                        informeCompleto.pacienteCorreo
+                      }
+                    />
 
-                      <Campo
-                        etiqueta="Validado por"
-                        valor={
-                          detalleResultado?.validador ??
-                          "No registrado"
-                        }
-                      />
+                    <Campo
+                      etiqueta="Edad"
+                      valor={
+                        pacienteSeleccionado
+                          ? edadPaciente(
+                              pacienteSeleccionado,
+                              convertirFecha(
+                                informeCompleto.fechaValidacion
+                              ) || new Date()
+                            )
+                          : informeCompleto.pacienteEdad
+                      }
+                    />
+                  </Fila>
 
-                      <Campo
-                        etiqueta="Fecha de validación"
-                        valor={mostrarFecha(
-                          resultadoModal.fechaValidacion
-                        )}
-                      />
-                    </Fila>
-                  </Seccion>
+                  <Text style={styles.seccionPrincipal}>
+                    Información del análisis
+                  </Text>
+
+                  <Fila>
+                    <Campo
+                      etiqueta="Análisis"
+                      valor={
+                        informeCompleto.analisisNombre
+                      }
+                    />
+
+                    <Campo
+                      etiqueta="Número de orden"
+                      valor={
+                        informeCompleto.numeroOrden ||
+                        informeCompleto.ordenId
+                      }
+                    />
+
+                    <Campo
+                      etiqueta="Número de muestra"
+                      valor={
+                        informeCompleto.numeroMuestra ||
+                        informeCompleto.muestraId
+                      }
+                    />
+
+                    <Campo
+                      etiqueta="Tipo de muestra"
+                      valor={
+                        informeCompleto.tipoMuestra
+                      }
+                    />
+                  </Fila>
+
+                  <Text style={styles.seccionPrincipal}>
+                    Parámetros y resultados
+                  </Text>
+
+                  <TablaParametros
+                    informe={informeCompleto}
+                  />
+
+                  <Text style={styles.seccionPrincipal}>
+                    Observaciones y validación
+                  </Text>
+
+                  <Fila>
+                    <Campo
+                      etiqueta="Observaciones"
+                      valor={
+                        informeCompleto.observaciones
+                      }
+                    />
+
+                    <Campo
+                      etiqueta="Estado"
+                      valor={
+                        informeCompleto.estado
+                      }
+                    />
+
+                    <Campo
+                      etiqueta="Validado por"
+                      valor={
+                        informeCompleto.validadoPorNombre
+                      }
+                    />
+
+                    <Campo
+                      etiqueta="Fecha de validación"
+                      valor={
+                        informeCompleto.fechaValidacion
+                      }
+                    />
+                  </Fila>
+
+                  <View style={styles.botonesFila}>
+                    <Boton
+                      titulo={
+                        generandoPDF
+                          ? "Generando PDF..."
+                          : "Descargar PDF completo"
+                      }
+                      disabled={generandoPDF}
+                      onPress={() =>
+                        void descargarPDFResultado()
+                      }
+                    />
+
+                    <Boton
+                      titulo="Cerrar"
+                      secundario
+                      onPress={() =>
+                        setModal(null)
+                      }
+                    />
+                  </View>
                 </>
               ) : null}
 
-              {/* ======================================= */}
-              {/* NOTA DE VENTA                           */}
-              {/* ======================================= */}
+              {/* NOTA DE VENTA */}
 
               {modal?.tipo === "venta" ? (
                 <>
-                  <Seccion titulo="Información de venta">
-                    <Fila>
-                      <Campo
-                        etiqueta="Análisis vendidos"
-                        valor={obtenerItemsVenta(
-                          modal.registro
-                        )
-                          .map((item) => item.nombre)
-                          .join(", ")}
-                      />
+                  <Text style={styles.seccionPrincipal}>
+                    Información del paciente
+                  </Text>
 
-                      <Campo
-                        etiqueta="Paciente"
-                        valor={
-                          pacienteSeleccionado?.nombre ??
-                          "No registrado"
-                        }
-                      />
+                  <Fila>
+                    <Campo
+                      etiqueta="Paciente"
+                      valor={
+                        pacienteSeleccionado?.nombre
+                      }
+                    />
 
-                      <Campo
-                        etiqueta="CI"
-                        valor={
-                          pacienteSeleccionado?.ci ??
-                          "No registrado"
-                        }
-                      />
+                    <Campo
+                      etiqueta="CI"
+                      valor={
+                        pacienteSeleccionado?.ci
+                      }
+                    />
 
-                      <Campo
-                        etiqueta="Fecha"
-                        valor={fechaRegistro(
-                          modal.registro
-                        )}
-                      />
+                    <Campo
+                      etiqueta="Correo"
+                      valor={
+                        pacienteSeleccionado?.correo
+                      }
+                    />
 
-                      <Campo
-                        etiqueta="Total"
-                        valor={moneda(
-                          obtenerTotalVenta(
-                            modal.registro
-                          )
-                        )}
-                      />
-                    </Fila>
-                  </Seccion>
+                    <Campo
+                      etiqueta="Edad"
+                      valor={
+                        pacienteSeleccionado
+                          ? edadPaciente(
+                              pacienteSeleccionado,
+                              fechaBaseVenta(modal.registro)
+                            )
+                          : "-"
+                      }
+                    />
+                  </Fila>
 
-                  <Seccion titulo="Detalle de análisis vendidos">
-                    <TablaVenta
-                      items={obtenerItemsVenta(
+                  <Text style={styles.seccionPrincipal}>
+                    Información de la venta
+                  </Text>
+
+                  <Fila>
+                    <Campo
+                      etiqueta="Método de pago"
+                      valor={obtenerCampo(
+                        modal.registro,
+                        [
+                          "metodoPago",
+                          "formaPago",
+                          "tipoPago",
+                        ]
+                      )}
+                    />
+
+                    <Campo
+                      etiqueta="Estado"
+                      valor={obtenerCampo(
+                        modal.registro,
+                        [
+                          "estadoPago",
+                          "estado",
+                        ]
+                      )}
+                    />
+
+                    <Campo
+                      etiqueta="Fecha"
+                      valor={fechaVenta(
                         modal.registro
                       )}
                     />
-                  </Seccion>
+
+                    <Campo
+                      etiqueta="Total"
+                      valor={moneda(
+                        obtenerTotalVenta(
+                          modal.registro
+                        )
+                      )}
+                    />
+                  </Fila>
+
+                  <Text style={styles.seccionPrincipal}>
+                    Detalle de análisis
+                  </Text>
+
+                  <TablaVenta
+                    items={obtenerItemsVenta(
+                      modal.registro
+                    )}
+                  />
+
+                  <View style={styles.botonesFila}>
+                    <Boton
+                      titulo={
+                        generandoPDF
+                          ? "Generando PDF..."
+                          : "Descargar PDF"
+                      }
+                      disabled={generandoPDF}
+                      onPress={() =>
+                        void descargarPDFVenta(
+                          modal.registro
+                        )
+                      }
+                    />
+
+                    <Boton
+                      titulo="Cerrar"
+                      secundario
+                      onPress={() =>
+                        setModal(null)
+                      }
+                    />
+                  </View>
                 </>
               ) : null}
-
-              {/* BOTONES */}
-
-              <View style={styles.botonesFila}>
-                {modal ? (
-                  <Boton
-                    titulo={
-                      generandoPDF
-                        ? "Generando PDF..."
-                        : "Descargar PDF"
-                    }
-                    disabled={
-                      generandoPDF ||
-                      (modal.tipo === "resultado" &&
-                        cargandoModal)
-                    }
-                    onPress={() =>
-                      generarPDF(
-                        modal.tipo,
-                        modal.registro
-                      )
-                    }
-                  />
-                ) : null}
-
-                <Boton
-                  titulo="Cerrar"
-                  secundario
-                  onPress={() => setModal(null)}
-                />
-              </View>
             </ScrollView>
           </View>
         </View>
@@ -2459,14 +3226,14 @@ export default function ResultadosNotasVenta() {
   );
 }
 
-// ======================================================
+// =====================================================
 // ESTILOS
-// ======================================================
+// =====================================================
 
 const styles = StyleSheet.create({
   contenedor: {
     flex: 1,
-    backgroundColor: "#F1F5F9",
+    backgroundColor: C.fondo,
   },
 
   contenido: {
@@ -2481,14 +3248,13 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: "center",
     alignItems: "center",
-    backgroundColor: "#F1F5F9",
+    backgroundColor: C.fondo,
   },
 
   textoCargando: {
-    color: "#19385F",
+    color: C.oscuro,
     marginTop: 12,
     fontSize: 13,
-    textAlign: "center",
   },
 
   encabezado: {
@@ -2503,20 +3269,20 @@ const styles = StyleSheet.create({
   titulo: {
     fontSize: 23,
     fontWeight: "800",
-    color: "#19385F",
+    color: C.oscuro,
     marginBottom: 8,
   },
 
   subtitulo: {
     fontSize: 14,
-    color: "#64748B",
+    color: C.gris,
     lineHeight: 21,
   },
 
   panel: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: C.blanco,
     borderWidth: 1,
-    borderColor: "#DBEAFE",
+    borderColor: C.borde,
     borderRadius: 14,
     padding: 18,
     marginBottom: 16,
@@ -2525,30 +3291,30 @@ const styles = StyleSheet.create({
   panelTitulo: {
     fontSize: 19,
     fontWeight: "800",
-    color: "#19385F",
+    color: C.oscuro,
     marginBottom: 15,
   },
 
   tarjeta: {
     borderWidth: 1,
-    borderColor: "#DBEAFE",
+    borderColor: C.borde,
     borderRadius: 12,
     padding: 16,
     marginBottom: 12,
-    backgroundColor: "#FFFFFF",
+    backgroundColor: C.blanco,
   },
 
   nombre: {
     fontSize: 16,
     fontWeight: "800",
-    color: "#19385F",
+    color: C.oscuro,
     marginBottom: 10,
   },
 
   nombreGrande: {
     fontSize: 20,
     fontWeight: "800",
-    color: "#19385F",
+    color: C.oscuro,
     marginBottom: 10,
   },
 
@@ -2565,24 +3331,24 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     padding: 13,
     marginBottom: 15,
-    color: "#19385F",
+    color: C.oscuro,
   },
 
   textoCantidad: {
-    color: "#64748B",
+    color: C.gris,
     fontSize: 12,
     marginBottom: 15,
   },
 
   sinDatos: {
-    color: "#64748B",
+    color: C.gris,
     fontSize: 13,
     textAlign: "center",
     paddingVertical: 15,
   },
 
   boton: {
-    backgroundColor: "#2563EB",
+    backgroundColor: C.azul,
     paddingHorizontal: 15,
     paddingVertical: 12,
     borderRadius: 9,
@@ -2591,7 +3357,7 @@ const styles = StyleSheet.create({
   },
 
   botonSecundario: {
-    backgroundColor: "#E2E8F0",
+    backgroundColor: C.grisClaro,
   },
 
   botonDeshabilitado: {
@@ -2599,20 +3365,20 @@ const styles = StyleSheet.create({
   },
 
   botonTexto: {
-    color: "#FFFFFF",
+    color: C.blanco,
     fontWeight: "800",
     fontSize: 12,
   },
 
   botonTextoSecundario: {
-    color: "#19385F",
+    color: C.oscuro,
   },
 
   botonesFila: {
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 10,
-    marginTop: 10,
+    marginTop: 20,
   },
 
   separacion: {
@@ -2633,10 +3399,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
   },
 
-  // ====================================================
-  // MODAL
-  // ====================================================
-
   modalFondo: {
     flex: 1,
     backgroundColor: "rgba(15,23,42,0.65)",
@@ -2646,10 +3408,9 @@ const styles = StyleSheet.create({
   },
 
   modalContenido: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: C.blanco,
     borderRadius: 16,
     padding: 20,
-    maxWidth: 668,
     maxHeight: "90%",
     overflow: "hidden",
     elevation: 12,
@@ -2663,26 +3424,26 @@ const styles = StyleSheet.create({
   },
 
   modalTitulo: {
-    fontSize: 18,
+    fontSize: 20,
     fontWeight: "800",
-    color: "#19385F",
+    color: C.oscuro,
     flex: 1,
     marginRight: 10,
   },
 
   botonCerrarX: {
-    backgroundColor: "#E2E8F0",
-    width: 30,
-    height: 30,
-    borderRadius: 7,
+    backgroundColor: C.grisClaro,
+    width: 34,
+    height: 34,
+    borderRadius: 8,
     alignItems: "center",
     justifyContent: "center",
   },
 
-  botonCerrarXTexto: {
-    color: "#19385F",
-    fontSize: 20,
-    lineHeight: 24,
+  cerrarTexto: {
+    color: C.oscuro,
+    fontSize: 23,
+    lineHeight: 27,
   },
 
   modalScroll: {
@@ -2690,75 +3451,53 @@ const styles = StyleSheet.create({
   },
 
   modalScrollContenido: {
-    paddingBottom: 10,
+    paddingBottom: 15,
   },
 
   cargandoModal: {
     alignItems: "center",
-    justifyContent: "center",
     paddingVertical: 40,
   },
 
-  // ====================================================
-  // SECCIONES
-  // ====================================================
-
-  seccion: {
-    borderWidth: 1,
-    borderColor: "#DBEAFE",
-    borderRadius: 10,
-    padding: 13,
-    marginBottom: 12,
-    backgroundColor: "#FFFFFF",
-  },
-
-  seccionTitulo: {
-    fontSize: 13,
+  seccionPrincipal: {
+    fontSize: 18,
     fontWeight: "800",
-    color: "#19385F",
-    marginBottom: 12,
+    color: C.oscuro,
+    marginTop: 15,
+    marginBottom: 16,
   },
-
-  // ====================================================
-  // CAMPOS
-  // ====================================================
 
   filaCampos: {
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 10,
-    alignItems: "stretch",
+    marginBottom: 12,
   },
 
   campo: {
-    backgroundColor: "#F1F5F9",
-    padding: 11,
-    borderRadius: 8,
-    minHeight: 50,
-    justifyContent: "center",
+    backgroundColor: C.fondo,
+    padding: 13,
+    borderRadius: 9,
+    minHeight: 65,
     flexGrow: 1,
     flexShrink: 1,
-    flexBasis: "30%",
+    flexBasis: "22%",
   },
 
   campoEtiqueta: {
-    fontSize: 10,
-    color: "#64748B",
-    marginBottom: 5,
+    fontSize: 11,
+    color: C.gris,
+    marginBottom: 7,
   },
 
   campoValor: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: "700",
-    color: "#19385F",
+    color: C.oscuro,
   },
 
-  // ====================================================
-  // TABLAS
-  // ====================================================
-
-  tablaParametros: {
-    minWidth: 520,
+  tablaClinica: {
+    minWidth: 850,
     borderWidth: 1,
     borderColor: "#D6E4F5",
   },
@@ -2778,34 +3517,48 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     borderTopWidth: 1,
     borderTopColor: "#D6E4F5",
-    backgroundColor: "#FFFFFF",
+    backgroundColor: C.blanco,
   },
 
-  columnaNombre: {
-    width: 180,
-    padding: 9,
-    color: "#19385F",
-    fontSize: 11,
-  },
-
-  columnaUnidad: {
-    width: 120,
-    padding: 9,
-    color: "#19385F",
-    fontSize: 11,
-  },
-
-  columnaRango: {
+  colParametro: {
     width: 220,
-    padding: 9,
-    color: "#19385F",
-    fontSize: 11,
+    padding: 11,
+    color: C.oscuro,
+    fontSize: 12,
   },
 
-  columnaVenta: {
+  colResultado: {
+    width: 160,
+    padding: 11,
+    color: C.oscuro,
+    fontSize: 12,
+  },
+
+  colUnidad: {
+    width: 110,
+    padding: 11,
+    color: C.oscuro,
+    fontSize: 12,
+  },
+
+  colReferencia: {
+    width: 150,
+    padding: 11,
+    color: C.oscuro,
+    fontSize: 12,
+  },
+
+  colObservacion: {
+    width: 210,
+    padding: 11,
+    color: C.oscuro,
+    fontSize: 12,
+  },
+
+  colVenta: {
     width: 130,
-    padding: 9,
-    color: "#19385F",
-    fontSize: 11,
+    padding: 10,
+    color: C.oscuro,
+    fontSize: 12,
   },
 });
