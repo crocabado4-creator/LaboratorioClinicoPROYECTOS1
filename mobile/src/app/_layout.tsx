@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useEffect, useState } from "react";
 
 import {
   View,
@@ -11,15 +11,12 @@ import {
 import {
   Stack,
   usePathname,
-  router,
+  useRouter,
 } from "expo-router";
 
-// ======================================================
+// =====================================================
 // RUTAS DEL BIOQUÍMICO
-// ======================================================
-// Se conserva toda la navegación.
-// Se elimina únicamente Valores por parámetros.
-// ======================================================
+// =====================================================
 
 const rutasBioquimico = [
   "/muestras",
@@ -33,9 +30,9 @@ const rutasBioquimico = [
   "/resultados",
 ];
 
-// ======================================================
-// OPCIONES DEL MENÚ BIOQUÍMICO
-// ======================================================
+// =====================================================
+// OPCIONES DEL MENÚ
+// =====================================================
 
 const opcionesBioquimico = [
   {
@@ -72,22 +69,25 @@ const opcionesBioquimico = [
   },
 ];
 
-// ======================================================
-// MENÚ BIOQUÍMICO
-// ======================================================
+// =====================================================
+// MENÚ DEL BIOQUÍMICO
+// =====================================================
 
 function MenuBioquimico() {
   const pathname = usePathname();
+  const router = useRouter();
 
   const [abierto, setAbierto] = useState(false);
 
-  // Cerrar el menú al cambiar de pantalla.
   useEffect(() => {
     setAbierto(false);
   }, [pathname]);
 
-  // NAVEGAR A UNA OPCIÓN
-  const navegar = (ruta: string) => {
+  // ===================================================
+  // NAVEGACIÓN
+  // ===================================================
+
+  function navegar(ruta: string) {
     setAbierto(false);
 
     if (pathname === ruta) {
@@ -95,10 +95,9 @@ function MenuBioquimico() {
     }
 
     router.push(ruta as any);
-  };
+  }
 
-  // VOLVER
-  const volver = () => {
+  function volver() {
     setAbierto(false);
 
     if (router.canGoBack()) {
@@ -106,14 +105,17 @@ function MenuBioquimico() {
     } else {
       router.replace("/");
     }
-  };
+  }
+
+  // ===================================================
+  // INTERFAZ
+  // ===================================================
 
   return (
     <View style={styles.menuContenedor}>
-      {/* BARRA SUPERIOR */}
-
       <View style={styles.barraSuperior}>
-        {/* BOTÓN DE LAS TRES BARRAS */}
+
+        {/* BOTÓN HAMBURGUESA */}
 
         <Pressable
           style={styles.botonMenu}
@@ -130,7 +132,7 @@ function MenuBioquimico() {
           Menú Bioquímico
         </Text>
 
-        {/* BOTÓN VOLVER */}
+        {/* VOLVER */}
 
         <Pressable
           style={styles.botonVolver}
@@ -147,15 +149,12 @@ function MenuBioquimico() {
       {abierto && (
         <ScrollView
           style={styles.listaOpciones}
-          contentContainerStyle={
-            styles.contenidoOpciones
-          }
+          contentContainerStyle={styles.contenidoOpciones}
           nestedScrollEnabled
           keyboardShouldPersistTaps="handled"
         >
           {opcionesBioquimico.map((opcion) => {
-            const activo =
-              pathname === opcion.ruta;
+            const activo = pathname === opcion.ruta;
 
             return (
               <Pressable
@@ -164,15 +163,12 @@ function MenuBioquimico() {
                   styles.opcion,
                   activo && styles.opcionActiva,
                 ]}
-                onPress={() =>
-                  navegar(opcion.ruta)
-                }
+                onPress={() => navegar(opcion.ruta)}
               >
                 <Text
                   style={[
                     styles.textoOpcion,
-                    activo &&
-                      styles.textoOpcionActiva,
+                    activo && styles.textoOpcionActiva,
                   ]}
                 >
                   {opcion.nombre}
@@ -181,8 +177,7 @@ function MenuBioquimico() {
                 <Text
                   style={[
                     styles.flecha,
-                    activo &&
-                      styles.textoOpcionActiva,
+                    activo && styles.textoOpcionActiva,
                   ]}
                 >
                   ›
@@ -196,23 +191,23 @@ function MenuBioquimico() {
   );
 }
 
-// ======================================================
-// LAYOUT PRINCIPAL
-// ======================================================
+// =====================================================
+// COMPONENTE PRINCIPAL
+// =====================================================
 
 export default function RootLayout() {
   const pathname = usePathname();
 
-  const mostrarMenu =
-    rutasBioquimico.includes(pathname);
+  const mostrarMenu = rutasBioquimico.includes(pathname);
 
   return (
     <View style={styles.contenedor}>
-      {/* MENÚ DEL BIOQUÍMICO */}
+
+      {/* MENÚ BIOQUÍMICO */}
 
       {mostrarMenu && <MenuBioquimico />}
 
-      {/* PANTALLAS DE LA APLICACIÓN */}
+      {/* NAVEGACIÓN PRINCIPAL */}
 
       <View style={styles.contenido}>
         <Stack
@@ -224,17 +219,16 @@ export default function RootLayout() {
           }}
         />
       </View>
+
     </View>
   );
 }
 
-// ======================================================
+// =====================================================
 // ESTILOS
-// ======================================================
+// =====================================================
 
 const styles = StyleSheet.create({
-  // CONTENEDOR GENERAL
-
   contenedor: {
     flex: 1,
     backgroundColor: "#F1F5F9",
@@ -242,9 +236,8 @@ const styles = StyleSheet.create({
 
   contenido: {
     flex: 1,
+    backgroundColor: "#F1F5F9",
   },
-
-  // MENÚ
 
   menuContenedor: {
     backgroundColor: "#FFFFFF",
@@ -252,8 +245,6 @@ const styles = StyleSheet.create({
     borderBottomColor: "#E2E8F0",
     zIndex: 10,
   },
-
-  // BARRA SUPERIOR
 
   barraSuperior: {
     flexDirection: "row",
@@ -263,8 +254,6 @@ const styles = StyleSheet.create({
     backgroundColor: "#FFFFFF",
     minHeight: 64,
   },
-
-  // BOTÓN HAMBURGUESA
 
   botonMenu: {
     width: 42,
@@ -282,8 +271,6 @@ const styles = StyleSheet.create({
     lineHeight: 30,
   },
 
-  // TÍTULO
-
   tituloMenu: {
     flex: 1,
     marginLeft: 12,
@@ -291,8 +278,6 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: "700",
   },
-
-  // BOTÓN VOLVER
 
   botonVolver: {
     paddingHorizontal: 14,
@@ -307,8 +292,6 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
 
-  // LISTA DESPLEGABLE
-
   listaOpciones: {
     maxHeight: 440,
     backgroundColor: "#FFFFFF",
@@ -319,8 +302,6 @@ const styles = StyleSheet.create({
     paddingTop: 8,
     paddingBottom: 14,
   },
-
-  // OPCIONES
 
   opcion: {
     flexDirection: "row",
