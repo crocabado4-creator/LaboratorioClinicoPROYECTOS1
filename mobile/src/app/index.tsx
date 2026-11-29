@@ -898,14 +898,22 @@ export default function Index() {
     }
 
     // ==================================================
-    // HISTORIAL DE PACIENTES
-    // ==================================================
+// HISTORIAL DE PACIENTES - RECEPCIONISTA
+// ==================================================
 
-    // Se respeta el cambio integrado en develop:
-    // no mostrar el módulo independiente en el Dashboard.
-    //
-    // No se modifican la pantalla, Firestore
-    // ni los registros históricos de pacientes.
+if (usuario.rol === "recepcionista") {
+  agregar({
+    icono: "📚",
+    titulo: "Historial de pacientes",
+    descripcion:
+      "Consulta solicitudes, órdenes, ventas, " +
+      "muestras y resultados clínicos. " +
+      "Descarga el historial completo en PDF.",
+    fondo: "#E0F2FE",
+    color: "#0369A1",
+    ruta: "/historial-pacientes",
+  });
+}
 
     // ==================================================
     // ANÁLISIS CLÍNICOS
