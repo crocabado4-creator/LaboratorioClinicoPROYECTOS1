@@ -1,59 +1,52 @@
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 
-// ======================================================
-// LABORATORIO CLÍNICO
-// GENERACIÓN DE INFORMES CLÍNICOS EN PDF
-// ======================================================
+// =====================================================
+// COLORES
+// =====================================================
 
-// ======================================================
-// COLORES INSTITUCIONALES
-// ======================================================
-
-const COLORES = {
-  principal: [25, 56, 95],
-  oscuro: [15, 39, 71],
+const COLOR = {
   azul: [37, 99, 235],
+  azulOscuro: [25, 56, 95],
   celeste: [14, 165, 233],
-
-  fondo: [248, 250, 252],
-  fondoAzul: [239, 246, 255],
-
+  fondo: [244, 247, 251],
+  fondoAzul: [235, 241, 255],
+  borde: [218, 228, 240],
+  texto: [25, 56, 95],
+  gris: [100, 116, 139],
   blanco: [255, 255, 255],
-
-  texto: [30, 41, 59],
-  secundario: [100, 116, 139],
-
-  borde: [226, 232, 240],
-
   verde: [22, 163, 74],
-  fondoVerde: [220, 252, 231],
+  verdeFondo: [220, 252, 231],
 };
 
-// ======================================================
-// CONFIGURACIÓN DEL DOCUMENTO
-// ======================================================
-
-const PAGINA = {
-  ancho: 210,
-  alto: 297,
-
-  margenIzquierdo: 16,
-  margenDerecho: 16,
-
-  anchoContenido: 178,
-
-  limiteInferior: 270,
-};
-
-// ======================================================
-// FUNCIONES AUXILIARES
-// ======================================================
+// =====================================================
+// UTILIDADES
+// =====================================================
 
 function texto(valor, defecto = "-") {
-  const resultado = String(valor ?? "").trim();
+  if (
+    valor === null ||
+    valor === undefined ||
+    typeof valor === "object"
+  ) {
+    return defecto;
+  }
+
+  const resultado = String(valor).trim();
 
   return resultado || defecto;
+}
+
+function primero(...valores) {
+  for (const valor of valores) {
+    const resultado = texto(valor, "");
+
+    if (resultado) {
+      return resultado;
+    }
+  }
+
+  return "";
 }
 
 function nombrePaciente(paciente) {
@@ -61,23 +54,23 @@ function nombrePaciente(paciente) {
     return "Paciente no identificado";
   }
 
-  const nombreCompleto = texto(
+  const completo = primero(
     paciente.nombreCompleto,
-    ""
+    paciente.nombrePaciente
   );
 
-  if (nombreCompleto) {
-    return nombreCompleto;
+  if (completo) {
+    return completo;
   }
 
-  const nombres = texto(
-    paciente.nombres ?? paciente.nombre,
-    ""
+  const nombres = primero(
+    paciente.nombres,
+    paciente.nombre
   );
 
-  const apellidos = texto(
-    paciente.apellidos ?? paciente.apellido,
-    ""
+  const apellidos = primero(
+    paciente.apellidos,
+    paciente.apellido
   );
 
   return (
@@ -86,456 +79,552 @@ function nombrePaciente(paciente) {
   );
 }
 
-function ciPaciente(paciente) {
-  return texto(
-    paciente?.ci ??
-      paciente?.carnet ??
-      paciente?.documentoIdentidad
-  );
-}
-
 function fechaVisible(valor) {
   if (!valor) {
     return "-";
   }
 
-  let fecha;
+  try {
+    let fecha;
 
-  if (typeof valor?.toDate === "function") {
-    fecha = valor.toDate();
-  } else if (
-    valor?.seconds !== undefined &&
-    typeof valor.seconds === "number"
-  ) {
-    fecha = new Date(valor.seconds * 1000);
-  } else {
-    fecha = new Date(valor);
+    if (typeof valor.toDate === "function") {
+      fecha = valor.toDate();
+    } else if (
+      typeof valor.seconds === "number"
+    ) {
+      fecha = new Date(valor.seconds * 1000);
+    } else {
+      fecha = new Date(valor);
+    }
+
+    if (Number.isNaN(fecha.getTime())) {
+      return "-";
+    }
+
+    return fecha.toLocaleString("es-BO");
+  } catch {
+    return "-";
   }
+}
 
-  if (Number.isNaN(fecha.getTime())) {
+function rangoReferencia(valor) {
+  if (
+    valor === null ||
+    valor === undefined ||
+    valor === ""
+  ) {
     return "-";
   }
 
-  return fecha.toLocaleString("es-BO", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
-function obtenerNombreLaboratorio(laboratorio) {
-  return (
-    texto(laboratorio?.nombreVisible, "") ||
-    texto(laboratorio?.nombre, "") ||
-    texto(laboratorio?.nombreLaboratorio, "") ||
-    "Laboratorio Clínico"
-  );
-}
-
-function obtenerColorPrincipal(laboratorio) {
-  const color = laboratorio?.colorPrimario;
-
   if (
-    typeof color !== "string" ||
-    !/^#[0-9a-fA-F]{6}$/.test(color)
+    typeof valor === "string" ||
+    typeof valor === "number"
   ) {
-    return COLORES.principal;
+    return String(valor);
   }
 
-  return [
-    parseInt(color.slice(1, 3), 16),
-    parseInt(color.slice(3, 5), 16),
-    parseInt(color.slice(5, 7), 16),
-  ];
+  if (typeof valor === "object") {
+    const descripcion = primero(
+      valor.textoReferencia,
+      valor.texto,
+      valor.descripcion,
+      valor.referencia
+    );
+
+    if (descripcion) {
+      return descripcion;
+    }
+
+    const minimo =
+      valor.minimo ??
+      valor.min ??
+      valor.valorMinimo;
+
+    const maximo =
+      valor.maximo ??
+      valor.max ??
+      valor.valorMaximo;
+
+    if (
+      minimo !== undefined &&
+      maximo !== undefined
+    ) {
+      return `${minimo} - ${maximo}`;
+    }
+  }
+
+  return "-";
 }
 
-function nombreSeguroArchivo(valor) {
-  return texto(valor, "paciente")
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-zA-Z0-9_-]+/g, "_")
-    .replace(/^_+|_+$/g, "")
-    .slice(0, 55);
+function color(pdf, valor) {
+  pdf.setTextColor(...valor);
 }
 
-// ======================================================
-// TEXTO AJUSTADO AL ANCHO DISPONIBLE
-// ======================================================
+function relleno(pdf, valor) {
+  pdf.setFillColor(...valor);
+}
 
-function escribirTexto(
+function borde(pdf, valor) {
+  pdf.setDrawColor(...valor);
+}
+
+function agregarTexto(
   pdf,
-  contenido,
+  valor,
   x,
   y,
-  ancho,
-  opciones = {}
+  {
+    size = 9,
+    bold = false,
+    colorTexto = COLOR.texto,
+    maxWidth,
+  } = {}
 ) {
-  const {
-    tamanio = 10,
-    color = COLORES.texto,
-    negrita = false,
-    interlineado = 1.35,
-  } = opciones;
-
-  pdf.setFont("helvetica", negrita ? "bold" : "normal");
-  pdf.setFontSize(tamanio);
-  pdf.setTextColor(...color);
-
-  const lineas = pdf.splitTextToSize(
-    texto(contenido),
-    ancho
+  pdf.setFont(
+    "helvetica",
+    bold ? "bold" : "normal"
   );
 
-  pdf.text(lineas, x, y);
+  pdf.setFontSize(size);
+  color(pdf, colorTexto);
 
-  const altura =
-    (lineas.length * tamanio * interlineado) / 2.83465;
+  const contenido = String(valor ?? "");
 
-  return Math.max(altura, 5);
+  if (maxWidth) {
+    const lineas = pdf.splitTextToSize(
+      contenido,
+      maxWidth
+    );
+
+    pdf.text(lineas, x, y);
+
+    return lineas.length * size * 0.36;
+  }
+
+  pdf.text(contenido, x, y);
+
+  return size * 0.36;
 }
 
-// ======================================================
-// ENCABEZADO DEL PDF
-// ======================================================
+// =====================================================
+// LOGO
+// =====================================================
+
+async function cargarLogo(url) {
+  if (!url || typeof window === "undefined") {
+    return null;
+  }
+
+  try {
+    const respuesta = await fetch(url);
+
+    if (!respuesta.ok) {
+      return null;
+    }
+
+    const archivo = await respuesta.blob();
+
+    if (!archivo.type.startsWith("image/")) {
+      return null;
+    }
+
+    return await new Promise((resolve) => {
+      const lector = new FileReader();
+
+      lector.onload = () => {
+        resolve(lector.result);
+      };
+
+      lector.onerror = () => resolve(null);
+
+      lector.readAsDataURL(archivo);
+    });
+  } catch {
+    return null;
+  }
+}
+
+// =====================================================
+// ENCABEZADO
+// =====================================================
 
 function dibujarEncabezado(
   pdf,
   laboratorio,
-  colorPrincipal
+  logo
 ) {
-  const nombre = obtenerNombreLaboratorio(laboratorio);
+  const ancho = pdf.internal.pageSize.getWidth();
 
-  // Banda institucional superior
-
-  pdf.setFillColor(...colorPrincipal);
-  pdf.rect(0, 0, PAGINA.ancho, 37, "F");
-
-  // Línea decorativa
-
-  pdf.setFillColor(...COLORES.celeste);
-  pdf.rect(0, 37, PAGINA.ancho, 2, "F");
-
-  // Símbolo institucional
-
-  pdf.setFillColor(255, 255, 255);
-  pdf.roundedRect(16, 9, 18, 18, 4, 4, "F");
-
-  pdf.setDrawColor(...colorPrincipal);
-  pdf.setLineWidth(1.7);
-
-  pdf.line(25, 13, 25, 23);
-  pdf.line(20, 18, 30, 18);
-
-  // Nombre del laboratorio
-
-  pdf.setFont("helvetica", "bold");
-  pdf.setFontSize(16);
-  pdf.setTextColor(255, 255, 255);
-
-  const nombreLineas = pdf.splitTextToSize(
-    nombre,
-    133
-  ).slice(0, 2);
-
-  pdf.text(nombreLineas, 40, 16);
-
-  // Identificación secundaria
-
-  pdf.setFont("helvetica", "normal");
-  pdf.setFontSize(8);
-  pdf.setTextColor(220, 234, 250);
-
-  pdf.text(
-    "INFORME DE LABORATORIO CLÍNICO",
-    40,
-    nombreLineas.length > 1 ? 32 : 23
+  const nombre = primero(
+    laboratorio?.nombreVisible,
+    laboratorio?.nombre,
+    "Laboratorio Clínico"
   );
 
-  // Subtítulo del documento
+  relleno(pdf, COLOR.azul);
 
-  pdf.setFont("helvetica", "bold");
-  pdf.setFontSize(15);
-  pdf.setTextColor(...colorPrincipal);
-
-  pdf.text(
-    "INFORME DE RESULTADOS",
-    PAGINA.margenIzquierdo,
-    52
+  pdf.rect(
+    0,
+    0,
+    ancho,
+    39,
+    "F"
   );
 
-  pdf.setFont("helvetica", "normal");
-  pdf.setFontSize(9);
-  pdf.setTextColor(...COLORES.secundario);
+  relleno(pdf, COLOR.celeste);
 
-  pdf.text(
-    "Resultados clínicos registrados y validados",
-    PAGINA.margenIzquierdo,
-    58
+  pdf.rect(
+    0,
+    39,
+    ancho,
+    1.7,
+    "F"
   );
 
-  // Separador
+  // Espacio del logo
 
-  pdf.setDrawColor(...COLORES.borde);
-  pdf.setLineWidth(0.3);
-
-  pdf.line(16, 63, 194, 63);
-
-  return 70;
-}
-
-// ======================================================
-// DATOS DEL LABORATORIO
-// ======================================================
-
-function dibujarDatosLaboratorio(pdf, laboratorio, y) {
-  const datos = [
-    laboratorio?.direccion
-      ? `Dirección: ${laboratorio.direccion}`
-      : null,
-
-    laboratorio?.telefono
-      ? `Teléfono: ${laboratorio.telefono}`
-      : null,
-
-    laboratorio?.email
-      ? `Correo electrónico: ${laboratorio.email}`
-      : null,
-  ].filter(Boolean);
-
-  if (datos.length === 0) {
-    return y;
-  }
-
-  pdf.setFillColor(...COLORES.fondo);
-
-  const alturas = datos.map((dato) => {
-    pdf.setFont("helvetica", "normal");
-    pdf.setFontSize(9);
-
-    const lineas = pdf.splitTextToSize(dato, 165);
-
-    return Math.max(5, lineas.length * 4.5);
-  });
-
-  const alturaTotal =
-    alturas.reduce((a, b) => a + b, 0) + 10;
+  relleno(pdf, COLOR.blanco);
 
   pdf.roundedRect(
-    16,
-    y,
-    178,
-    alturaTotal,
+    15,
+    10,
+    19,
+    19,
     3,
     3,
     "F"
   );
 
-  let posicion = y + 7;
-
-  datos.forEach((dato, indice) => {
-    const altura = escribirTexto(
+  if (logo) {
+    try {
+      pdf.addImage(
+        logo,
+        "PNG",
+        17,
+        12,
+        15,
+        15
+      );
+    } catch {
+      agregarTexto(
+        pdf,
+        "LC",
+        20,
+        22,
+        {
+          size: 10,
+          bold: true,
+          colorTexto: COLOR.azul,
+        }
+      );
+    }
+  } else {
+    agregarTexto(
       pdf,
-      dato,
+      "LC",
+      20,
       22,
-      posicion,
-      165,
       {
-        tamanio: 9,
-        color: COLORES.secundario,
+        size: 10,
+        bold: true,
+        colorTexto: COLOR.azul,
       }
     );
+  }
 
-    posicion += Math.max(alturas[indice], altura);
-  });
+  agregarTexto(
+    pdf,
+    nombre,
+    41,
+    18,
+    {
+      size: 15,
+      bold: true,
+      colorTexto: COLOR.blanco,
+      maxWidth: 148,
+    }
+  );
 
-  return y + alturaTotal + 9;
+  agregarTexto(
+    pdf,
+    "INFORME DE LABORATORIO CLÍNICO",
+    41,
+    25,
+    {
+      size: 7,
+      colorTexto: COLOR.blanco,
+    }
+  );
 }
 
-// ======================================================
-// TÍTULO DE SECCIÓN
-// ======================================================
+// =====================================================
+// TÍTULOS
+// =====================================================
+
+function dibujarTituloPrincipal(pdf, y) {
+  agregarTexto(
+    pdf,
+    "INFORME DE RESULTADOS",
+    15,
+    y,
+    {
+      size: 15,
+      bold: true,
+      colorTexto: COLOR.azul,
+    }
+  );
+
+  agregarTexto(
+    pdf,
+    "Resultados clínicos registrados y validados",
+    15,
+    y + 6,
+    {
+      size: 8,
+      colorTexto: COLOR.gris,
+    }
+  );
+
+  borde(pdf, COLOR.borde);
+
+  pdf.line(
+    15,
+    y + 10,
+    195,
+    y + 10
+  );
+
+  return y + 17;
+}
 
 function dibujarTituloSeccion(
   pdf,
   titulo,
-  y,
-  colorPrincipal
+  y
 ) {
-  pdf.setFillColor(...colorPrincipal);
-  pdf.roundedRect(16, y - 4, 3, 8, 1, 1, "F");
+  relleno(pdf, COLOR.azul);
 
-  pdf.setFont("helvetica", "bold");
-  pdf.setFontSize(11);
-  pdf.setTextColor(...colorPrincipal);
+  pdf.rect(
+    15,
+    y - 4,
+    2.5,
+    9,
+    "F"
+  );
 
-  pdf.text(titulo, 23, y + 1);
+  agregarTexto(
+    pdf,
+    titulo,
+    22,
+    y + 2,
+    {
+      size: 10.5,
+      bold: true,
+      colorTexto: COLOR.azul,
+    }
+  );
 
-  return y + 9;
+  return y + 10;
 }
 
-// ======================================================
-// INFORMACIÓN DEL PACIENTE
-// ======================================================
+// =====================================================
+// INFORMACIÓN DEL LABORATORIO
+// =====================================================
 
-function dibujarPaciente(
+function dibujarDatosLaboratorio(
+  pdf,
+  laboratorio,
+  y
+) {
+  const datos = [
+    [
+      "Dirección",
+      primero(
+        laboratorio?.direccion,
+        laboratorio?.ubicacion
+      ),
+    ],
+    [
+      "Teléfono",
+      primero(
+        laboratorio?.telefono,
+        laboratorio?.celular
+      ),
+    ],
+    [
+      "Correo electrónico",
+      primero(
+        laboratorio?.email,
+        laboratorio?.correo
+      ),
+    ],
+  ].filter(([, valor]) => valor);
+
+  if (datos.length === 0) {
+    return y;
+  }
+
+  const altura = Math.max(
+    22,
+    9 + datos.length * 5.3
+  );
+
+  relleno(pdf, COLOR.fondo);
+
+  pdf.roundedRect(
+    15,
+    y,
+    180,
+    altura,
+    3,
+    3,
+    "F"
+  );
+
+  let lineaY = y + 7;
+
+  datos.forEach(([etiqueta, valor]) => {
+    agregarTexto(
+      pdf,
+      `${etiqueta}: ${valor}`,
+      21,
+      lineaY,
+      {
+        size: 8,
+        colorTexto: COLOR.azulOscuro,
+        maxWidth: 166,
+      }
+    );
+
+    lineaY += 5.3;
+  });
+
+  return y + altura + 8;
+}
+
+// =====================================================
+// INFORMACIÓN DEL PACIENTE
+// =====================================================
+
+function dibujarDatosPaciente(
   pdf,
   informe,
-  y,
-  colorPrincipal
+  y
 ) {
   y = dibujarTituloSeccion(
     pdf,
     "INFORMACIÓN DEL PACIENTE",
-    y,
-    colorPrincipal
+    y
   );
 
   const paciente = informe.paciente || {};
 
-  const datos = [
-    [
-      "PACIENTE",
-      nombrePaciente(paciente),
-    ],
-    [
-      "DOCUMENTO DE IDENTIDAD",
-      ciPaciente(paciente),
-    ],
-    [
-      "FECHA DE VALIDACIÓN",
-      fechaVisible(informe.fechaValidacion),
-    ],
-    [
-      "ESTADO DEL INFORME",
-      "Validado",
-    ],
-  ];
+  const ancho = 180;
+  const alto = 36;
 
-  const alturaCaja = 43;
-
-  pdf.setFillColor(...COLORES.fondo);
-  pdf.setDrawColor(...COLORES.borde);
-  pdf.setLineWidth(0.25);
+  relleno(pdf, COLOR.fondo);
+  borde(pdf, COLOR.borde);
 
   pdf.roundedRect(
-    16,
+    15,
     y,
-    178,
-    alturaCaja,
-    4,
-    4,
+    ancho,
+    alto,
+    3,
+    3,
     "FD"
   );
 
-  const posiciones = [
-    { x: 22, y: y + 9 },
-    { x: 110, y: y + 9 },
-    { x: 22, y: y + 29 },
-    { x: 110, y: y + 29 },
+  const campos = [
+    {
+      etiqueta: "PACIENTE",
+      valor: nombrePaciente(paciente),
+      x: 21,
+      y: y + 8,
+    },
+    {
+      etiqueta: "DOCUMENTO DE IDENTIDAD",
+      valor: primero(
+        paciente.ci,
+        paciente.carnet,
+        paciente.carnetIdentidad,
+        "No registrado"
+      ),
+      x: 111,
+      y: y + 8,
+    },
+    {
+      etiqueta: "FECHA DE VALIDACIÓN",
+      valor: fechaVisible(
+        informe.fechaValidacion
+      ),
+      x: 21,
+      y: y + 25,
+    },
+    {
+      etiqueta: "ESTADO DEL INFORME",
+      valor: "Validado",
+      x: 111,
+      y: y + 25,
+    },
   ];
 
-  datos.forEach(([etiqueta, valor], indice) => {
-    const posicion = posiciones[indice];
-
-    pdf.setFont("helvetica", "bold");
-    pdf.setFontSize(7.5);
-    pdf.setTextColor(...COLORES.secundario);
-
-    pdf.text(
-      etiqueta,
-      posicion.x,
-      posicion.y
+  campos.forEach((campo) => {
+    agregarTexto(
+      pdf,
+      campo.etiqueta,
+      campo.x,
+      campo.y,
+      {
+        size: 7,
+        colorTexto: COLOR.gris,
+      }
     );
 
-    escribirTexto(
+    agregarTexto(
       pdf,
-      valor,
-      posicion.x,
-      posicion.y + 6,
-      78,
+      campo.valor,
+      campo.x,
+      campo.y + 5,
       {
-        tamanio: 9,
-        color: COLORES.texto,
-        negrita: true,
+        size: 8.5,
+        bold: true,
+        colorTexto: COLOR.texto,
+        maxWidth: 78,
       }
     );
   });
 
-  return y + alturaCaja + 12;
+  return y + alto + 9;
 }
 
-// ======================================================
-// COMPROBAR ESPACIO DISPONIBLE
-// ======================================================
+// =====================================================
+// BARRA DEL ANÁLISIS
+// =====================================================
 
-function asegurarEspacio(
-  pdf,
-  y,
-  espacioNecesario,
-  laboratorio,
-  colorPrincipal
-) {
-  if (
-    y + espacioNecesario <=
-    PAGINA.limiteInferior
-  ) {
-    return y;
-  }
-
-  pdf.addPage();
-
-  return dibujarEncabezado(
-    pdf,
-    laboratorio,
-    colorPrincipal
-  );
-}
-
-// ======================================================
-// TARJETA DEL ANÁLISIS
-// ======================================================
-
-function dibujarTituloAnalisis(
+function dibujarBarraAnalisis(
   pdf,
   resultado,
-  y,
-  colorPrincipal,
-  indice
+  indice,
+  y
 ) {
-  const nombre = texto(
-    resultado.analisisNombre,
-    "Análisis clínico"
-  );
-
-  const lineas = pdf.splitTextToSize(
-    nombre,
-    145
-  );
-
-  const altura =
-    Math.max(15, 9 + lineas.length * 5);
-
-  pdf.setFillColor(...COLORES.fondoAzul);
-  pdf.setDrawColor(...COLORES.borde);
-  pdf.setLineWidth(0.25);
+  relleno(pdf, COLOR.fondoAzul);
+  borde(pdf, COLOR.borde);
 
   pdf.roundedRect(
-    16,
+    15,
     y,
-    178,
-    altura,
+    180,
+    15,
     3,
     3,
     "FD"
   );
 
-  // Número de análisis
+  relleno(pdf, COLOR.azul);
 
-  pdf.setFillColor(...colorPrincipal);
   pdf.roundedRect(
-    20,
+    19,
     y + 3,
     12,
     9,
@@ -544,53 +633,81 @@ function dibujarTituloAnalisis(
     "F"
   );
 
-  pdf.setFont("helvetica", "bold");
-  pdf.setFontSize(8);
-  pdf.setTextColor(255, 255, 255);
-
-  pdf.text(
+  agregarTexto(
+    pdf,
     String(indice + 1).padStart(2, "0"),
-    26,
+    21.3,
     y + 9,
-    { align: "center" }
+    {
+      size: 8,
+      bold: true,
+      colorTexto: COLOR.blanco,
+    }
   );
 
-  // Nombre del análisis
-
-  pdf.setFont("helvetica", "bold");
-  pdf.setFontSize(11);
-  pdf.setTextColor(...colorPrincipal);
-
-  pdf.text(
-    lineas,
-    37,
-    y + 9
+  agregarTexto(
+    pdf,
+    primero(
+      resultado.analisisNombre,
+      resultado.nombreAnalisis,
+      "Análisis clínico"
+    ),
+    36,
+    y + 9,
+    {
+      size: 9.5,
+      bold: true,
+      colorTexto: COLOR.azul,
+      maxWidth: 153,
+    }
   );
 
-  return y + altura + 3;
+  return y + 17;
 }
 
-// ======================================================
-// TABLA DE PARÁMETROS CLÍNICOS
-// ======================================================
+// =====================================================
+// TABLA DE RESULTADOS
+// =====================================================
 
 function dibujarTablaResultados(
   pdf,
   resultado,
-  y,
-  laboratorio,
-  colorPrincipal
+  y
 ) {
-  const parametros = Array.isArray(resultado.parametros)
+  const parametros = Array.isArray(
+    resultado.parametros
+  )
     ? resultado.parametros
     : [];
 
   const filas = parametros.map((parametro) => [
-    texto(parametro.nombreParametro),
-    texto(parametro.valor),
-    texto(parametro.unidad),
-    texto(parametro.rangoReferencia),
-    texto(parametro.observacion),
+    primero(
+      parametro.nombreParametro,
+      parametro.nombre,
+      "Parámetro"
+    ),
+
+    primero(
+      parametro.valor,
+      parametro.valorResultado,
+      "Sin resultado registrado"
+    ),
+
+    primero(
+      parametro.unidad,
+      "-"
+    ),
+
+    rangoReferencia(
+      parametro.rangoReferencia ??
+      parametro.referencia
+    ),
+
+    primero(
+      parametro.observacion,
+      parametro.observaciones,
+      "-"
+    ),
   ]);
 
   if (filas.length === 0) {
@@ -606,133 +723,85 @@ function dibujarTablaResultados(
   autoTable(pdf, {
     startY: y,
 
-    margin: {
-      left: 16,
-      right: 16,
-      top: 69,
-      bottom: 28,
-    },
-
-    tableWidth: 178,
-
-    theme: "grid",
-
-    head: [
-      [
-        "PARÁMETRO",
-        "RESULTADO",
-        "UNIDAD",
-        "REFERENCIA",
-        "OBSERVACIÓN",
-      ],
-    ],
+    head: [[
+      "PARÁMETRO",
+      "RESULTADO",
+      "UNIDAD",
+      "REFERENCIA",
+      "OBSERVACIÓN",
+    ]],
 
     body: filas,
 
+    theme: "grid",
+
+    margin: {
+      left: 15,
+      right: 15,
+      top: 18,
+      bottom: 20,
+    },
+
+    tableWidth: 180,
+
+    columnStyles: {
+      0: { cellWidth: 45 },
+      1: { cellWidth: 27 },
+      2: { cellWidth: 22 },
+      3: { cellWidth: 36 },
+      4: { cellWidth: 50 },
+    },
+
     styles: {
       font: "helvetica",
-      fontSize: 8,
-      cellPadding: 3.3,
-
-      textColor: COLORES.texto,
-
-      lineColor: COLORES.borde,
-      lineWidth: 0.15,
-
-      valign: "middle",
-
+      fontSize: 7.3,
+      cellPadding: 2.4,
+      textColor: COLOR.texto,
+      lineColor: COLOR.borde,
+      lineWidth: 0.2,
       overflow: "linebreak",
+      valign: "middle",
     },
 
     headStyles: {
-      fillColor: colorPrincipal,
-      textColor: COLORES.blanco,
-
+      fillColor: COLOR.azul,
+      textColor: COLOR.blanco,
       fontStyle: "bold",
-      fontSize: 7.6,
-
-      minCellHeight: 11,
-    },
-
-    bodyStyles: {
-      minCellHeight: 10,
+      fontSize: 7,
     },
 
     alternateRowStyles: {
-      fillColor: COLORES.fondo,
+      fillColor: COLOR.fondo,
     },
 
-    columnStyles: {
-      0: {
-        cellWidth: 43,
-        fontStyle: "bold",
-      },
-
-      1: {
-        cellWidth: 28,
-        halign: "center",
-      },
-
-      2: {
-        cellWidth: 25,
-        halign: "center",
-      },
-
-      3: {
-        cellWidth: 35,
-        halign: "center",
-      },
-
-      4: {
-        cellWidth: 47,
-      },
-    },
-
-    // Encabezado institucional en páginas adicionales.
-
-    willDrawPage: (data) => {
-      if (data.pageNumber > 1) {
-        const paginaActual = pdf.internal.getCurrentPageInfo()
-          .pageNumber;
-
-        if (!pdf.__paginasConEncabezado) {
-          pdf.__paginasConEncabezado = new Set();
-        }
-
-        if (
-          !pdf.__paginasConEncabezado.has(paginaActual)
-        ) {
-          dibujarEncabezado(
-            pdf,
-            laboratorio,
-            colorPrincipal
-          );
-
-          pdf.__paginasConEncabezado.add(
-            paginaActual
-          );
-        }
+    didParseCell(data) {
+      if (
+        data.section === "body" &&
+        data.column.index === 1
+      ) {
+        data.cell.styles.fontStyle = "bold";
       }
     },
   });
 
   return (
-    pdf.lastAutoTable?.finalY ?? y
-  ) + 6;
+    pdf.lastAutoTable?.finalY || y
+  ) + 5;
 }
 
-// ======================================================
-// DATOS DE VALIDACIÓN DEL ANÁLISIS
-// ======================================================
+// =====================================================
+// VALIDACIÓN DEL BIOQUÍMICO
+// =====================================================
 
 function dibujarValidacion(
   pdf,
   resultado,
   y
 ) {
-  const profesional = texto(
-    resultado.validadoPorNombre ??
-      resultado.validadoPor,
+  const nombre = primero(
+    resultado.validadoPorNombre,
+    resultado.nombreValidador,
+    resultado.bioquimicoNombre,
     "No registrado"
   );
 
@@ -740,144 +809,132 @@ function dibujarValidacion(
     resultado.fechaValidacion
   );
 
-  const altura = 19;
-
-  pdf.setFillColor(...COLORES.fondoVerde);
+  relleno(pdf, COLOR.verdeFondo);
 
   pdf.roundedRect(
-    16,
+    15,
     y,
-    178,
-    altura,
+    180,
+    25,
     3,
     3,
     "F"
   );
 
-  pdf.setFont("helvetica", "bold");
-  pdf.setFontSize(8);
-  pdf.setTextColor(...COLORES.verde);
-
-  pdf.text(
+  agregarTexto(
+    pdf,
     "RESULTADO VALIDADO",
-    21,
-    y + 6
+    20,
+    y + 7,
+    {
+      size: 8,
+      bold: true,
+      colorTexto: COLOR.verde,
+    }
   );
 
-  pdf.setFont("helvetica", "normal");
-  pdf.setFontSize(8);
-  pdf.setTextColor(...COLORES.texto);
-
-  const profesionalTexto = pdf.splitTextToSize(
-    `Validado por: ${profesional}`,
-    160
+  agregarTexto(
+    pdf,
+    `Validado por: ${nombre}`,
+    20,
+    y + 14,
+    {
+      size: 8,
+      colorTexto: COLOR.texto,
+    }
   );
 
-  pdf.text(
-    profesionalTexto.slice(0, 2),
-    21,
-    y + 11
-  );
-
-  pdf.setFontSize(7.5);
-  pdf.setTextColor(...COLORES.secundario);
-
-  pdf.text(
+  agregarTexto(
+    pdf,
     `Fecha: ${fecha}`,
-    21,
-    y + 16
+    20,
+    y + 20,
+    {
+      size: 7.5,
+      colorTexto: COLOR.gris,
+    }
   );
 
-  return y + altura + 12;
+  return y + 30;
 }
 
-// ======================================================
+// =====================================================
 // PIE DE PÁGINA
-// ======================================================
+// =====================================================
 
-function dibujarPiePagina(
+function dibujarPie(
   pdf,
   laboratorio,
-  numeroPagina,
-  totalPaginas,
-  colorPrincipal
+  pagina,
+  totalPaginas
 ) {
-  const nombreLaboratorio =
-    obtenerNombreLaboratorio(laboratorio);
+  const altura = pdf.internal.pageSize.getHeight();
 
-  const fechaImpresion =
-    new Date().toLocaleDateString("es-BO");
-
-  pdf.setDrawColor(...COLORES.borde);
-  pdf.setLineWidth(0.3);
+  borde(pdf, COLOR.borde);
 
   pdf.line(
-    16,
-    277,
-    194,
-    277
+    15,
+    altura - 22,
+    195,
+    altura - 22
   );
 
-  pdf.setFont("helvetica", "bold");
-  pdf.setFontSize(8);
-  pdf.setTextColor(...colorPrincipal);
-
-  const nombreCorto =
-    pdf.splitTextToSize(
-      nombreLaboratorio,
-      110
-    )[0] || "Laboratorio Clínico";
-
-  pdf.text(
-    nombreCorto,
-    16,
-    283
+  agregarTexto(
+    pdf,
+    primero(
+      laboratorio?.nombreVisible,
+      laboratorio?.nombre,
+      "Laboratorio Clínico"
+    ),
+    15,
+    altura - 16,
+    {
+      size: 8,
+      bold: true,
+      colorTexto: COLOR.azul,
+    }
   );
 
-  pdf.setFont("helvetica", "normal");
-  pdf.setFontSize(7.5);
-  pdf.setTextColor(...COLORES.secundario);
-
-  pdf.text(
-    `Página ${numeroPagina} de ${totalPaginas}`,
-    194,
-    283,
-    { align: "right" }
-  );
-
-  pdf.text(
+  agregarTexto(
+    pdf,
     "Documento generado por el sistema de gestión clínica.",
-    16,
-    289
+    15,
+    altura - 11,
+    {
+      size: 7,
+      colorTexto: COLOR.gris,
+    }
   );
 
-  pdf.text(
-    `Emisión: ${fechaImpresion}`,
-    194,
-    289,
-    { align: "right" }
+  agregarTexto(
+    pdf,
+    `Página ${pagina} de ${totalPaginas}`,
+    169,
+    altura - 15,
+    {
+      size: 7,
+      colorTexto: COLOR.gris,
+    }
   );
 }
 
-// ======================================================
-// GENERAR PDF DE RESULTADOS
-// ======================================================
+// =====================================================
+// GENERAR PDF COMPLETO
+// =====================================================
 
-export function generarPDFResultados({
+export async function generarPDFResultados({
   laboratorio,
   informe,
 }) {
-  // ====================================================
-  // VALIDACIONES INICIALES
-  // ====================================================
-
   if (!informe) {
     throw new Error(
-      "Selecciona un informe clínico."
+      "Selecciona un informe para generar el PDF."
     );
   }
 
-  const resultados = Array.isArray(informe.resultados)
+  const resultados = Array.isArray(
+    informe.resultados
+  )
     ? informe.resultados
     : [];
 
@@ -887,10 +944,6 @@ export function generarPDFResultados({
     );
   }
 
-  // ====================================================
-  // CREAR DOCUMENTO
-  // ====================================================
-
   const pdf = new jsPDF({
     orientation: "portrait",
     unit: "mm",
@@ -898,29 +951,25 @@ export function generarPDFResultados({
     compress: true,
   });
 
-  pdf.setProperties({
-    title: "Informe de resultados clínicos",
-    subject: "Resultados de laboratorio clínico",
-    author: obtenerNombreLaboratorio(laboratorio),
-    creator: "Sistema de Gestión de Laboratorio Clínico",
-  });
-
-  const colorPrincipal =
-    obtenerColorPrincipal(laboratorio);
-
-  // ====================================================
-  // ENCABEZADO
-  // ====================================================
-
-  let y = dibujarEncabezado(
-    pdf,
-    laboratorio,
-    colorPrincipal
+  const logoUrl = primero(
+    laboratorio?.logoUrl,
+    laboratorio?.logo
   );
 
-  // ====================================================
-  // DATOS INSTITUCIONALES
-  // ====================================================
+  const logo = await cargarLogo(logoUrl);
+
+  dibujarEncabezado(
+    pdf,
+    laboratorio,
+    logo
+  );
+
+  let y = 54;
+
+  y = dibujarTituloPrincipal(
+    pdf,
+    y
+  );
 
   y = dibujarDatosLaboratorio(
     pdf,
@@ -928,149 +977,119 @@ export function generarPDFResultados({
     y
   );
 
-  // ====================================================
-  // DATOS DEL PACIENTE
-  // ====================================================
-
-  y = dibujarPaciente(
+  y = dibujarDatosPaciente(
     pdf,
     informe,
-    y,
-    colorPrincipal
+    y
   );
-
-  // ====================================================
-  // RESULTADOS CLÍNICOS
-  // ====================================================
 
   y = dibujarTituloSeccion(
     pdf,
     "RESULTADOS DE LOS ANÁLISIS",
-    y,
-    colorPrincipal
+    y
   );
 
-  // ====================================================
+  // ===================================================
   // RECORRER ANÁLISIS
-  // ====================================================
+  // ===================================================
 
   resultados.forEach((resultado, indice) => {
-    y = asegurarEspacio(
-      pdf,
-      y,
-      36,
-      laboratorio,
-      colorPrincipal
-    );
+    // Evita comenzar un análisis
+    // demasiado cerca del final de página.
 
-    // Título del análisis
+    if (y > 235) {
+      pdf.addPage();
+      y = 19;
+    }
 
-    y = dibujarTituloAnalisis(
+    y = dibujarBarraAnalisis(
       pdf,
       resultado,
-      y,
-      colorPrincipal,
-      indice
+      indice,
+      y
     );
-
-    // Tabla de parámetros
 
     y = dibujarTablaResultados(
       pdf,
       resultado,
-      y,
-      laboratorio,
-      colorPrincipal
+      y
     );
 
-    // Validación del profesional
-
-    y = asegurarEspacio(
-      pdf,
-      y,
-      27,
-      laboratorio,
-      colorPrincipal
-    );
+    if (y > 245) {
+      pdf.addPage();
+      y = 19;
+    }
 
     y = dibujarValidacion(
       pdf,
       resultado,
       y
     );
+
+    y += 5;
   });
 
-  // ====================================================
-  // MENSAJE FINAL
-  // ====================================================
+  // ===================================================
+  // NOTA INSTITUCIONAL
+  // ===================================================
 
-  y = asegurarEspacio(
+  if (y > 251) {
+    pdf.addPage();
+    y = 19;
+  }
+
+  agregarTexto(
     pdf,
-    y,
-    17,
-    laboratorio,
-    colorPrincipal
+    "Este documento presenta los resultados clínicos registrados y validados en el sistema del laboratorio.",
+    15,
+    y + 5,
+    {
+      size: 7.5,
+      colorTexto: COLOR.gris,
+      maxWidth: 177,
+    }
   );
 
-  pdf.setFont("helvetica", "italic");
-  pdf.setFontSize(8);
-  pdf.setTextColor(...COLORES.secundario);
-
-  const notaFinal = pdf.splitTextToSize(
-    "Este documento presenta los resultados clínicos " +
-      "registrados y validados en el sistema del laboratorio.",
-    178
-  );
-
-  pdf.text(
-    notaFinal,
-    16,
-    y
-  );
-
-  // ====================================================
-  // NUMERACIÓN DE TODAS LAS PÁGINAS
-  // ====================================================
+  // ===================================================
+  // PIE DE TODAS LAS PÁGINAS
+  // ===================================================
 
   const totalPaginas =
     pdf.internal.getNumberOfPages();
 
   for (
-    let numeroPagina = 1;
-    numeroPagina <= totalPaginas;
-    numeroPagina++
+    let pagina = 1;
+    pagina <= totalPaginas;
+    pagina++
   ) {
-    pdf.setPage(numeroPagina);
+    pdf.setPage(pagina);
 
-    dibujarPiePagina(
+    dibujarPie(
       pdf,
       laboratorio,
-      numeroPagina,
-      totalPaginas,
-      colorPrincipal
+      pagina,
+      totalPaginas
     );
   }
 
-  // ====================================================
-  // NOMBRE DEL ARCHIVO
-  // SIN NÚMERO DE ORDEN
-  // ====================================================
+  // ===================================================
+  // GUARDAR
+  // ===================================================
 
-  const paciente = nombreSeguroArchivo(
-    nombrePaciente(informe.paciente)
-  );
+  const nombre = nombrePaciente(
+    informe.paciente
+  )
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-zA-Z0-9]+/g, "_")
+    .slice(0, 45);
 
-  const fechaActual =
-    new Date()
-      .toISOString()
-      .slice(0, 10);
+  const fecha = new Date()
+    .toISOString()
+    .slice(0, 10);
 
   const nombreArchivo =
-    `Informe_Resultados_${paciente}_${fechaActual}.pdf`;
-
-  // ====================================================
-  // GUARDAR PDF
-  // ====================================================
+    `Informe_Resultados_${nombre}_${fecha}.pdf`;
 
   pdf.save(nombreArchivo);
 
