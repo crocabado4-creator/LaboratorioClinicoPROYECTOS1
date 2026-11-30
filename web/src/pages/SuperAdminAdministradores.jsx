@@ -13,10 +13,13 @@ import {
   obtenerLaboratoriosAdministradores,
   passwordSeguro,
   restablecerPasswordUsuario,
-} from "../services/administradoresService";   
+} from "../services/administradoresService";
 
 import "./SuperAdminAdministradores.css";
 
+// =====================================================
+// FORMULARIO INICIAL
+// =====================================================
 
 const formularioInicial = {
   nombre: "",
@@ -28,412 +31,338 @@ const formularioInicial = {
   requiereVerificacionEmail: false,
 };
 
+// =====================================================
+// COMPONENTE PRINCIPAL
+// =====================================================
 
 function SuperAdminAdministradores({
   permisos = [],
   volver,
 }) {
-  const puedeVer =
-    permisos.includes(
-      "administradores.ver"
-    );
+  // ===================================================
+  // PERMISOS
+  // ===================================================
 
-  const puedeCrear =
-    permisos.includes(
-      "administradores.crear"
-    );
+  const puedeVer = permisos.includes("administradores.ver");
 
-  const puedeEditar =
-    permisos.includes(
-      "administradores.editar"
-    );
+  const puedeCrear = permisos.includes("administradores.crear");
 
-  const puedeCambiarEstado =
-    permisos.includes(
-      "administradores.desactivar"
-    );
+  const puedeEditar = permisos.includes("administradores.editar");
 
-
-  const [
-    administradores,
-    setAdministradores,
-  ] = useState([]);
-
-  const [
-    laboratorios,
-    setLaboratorios,
-  ] = useState([]);
-
-  const [
-    cargando,
-    setCargando,
-  ] = useState(true);
-
-  const [usuarioPassword, setUsuarioPassword] = useState(null);
-  const [nuevaPassword, setNuevaPassword] = useState("");
-  const [confirmarNuevaPassword, setConfirmarNuevaPassword] = useState("");
-  const [verNuevaPassword, setVerNuevaPassword] = useState(false);
-
-  const [
-    guardando,
-    setGuardando,
-  ] = useState(false);
-
-  const [
-    mensaje,
-    setMensaje,
-  ] = useState(null);
-  const [errorCorreo, setErrorCorreo] = useState("");
-
-
-  const [
-    busqueda,
-    setBusqueda,
-  ] = useState("");
-
-  const [
-    mostrarFiltros,
-    setMostrarFiltros,
-  ] = useState(false);
-
-  const [
-    filtroLaboratorio,
-    setFiltroLaboratorio,
-  ] = useState("todos");
-
-  const [
-    filtroEstado,
-    setFiltroEstado,
-  ] = useState("todos");
-
-  const [
-    formulario,
-    setFormulario,
-  ] = useState(
-    formularioInicial
+  const puedeCambiarEstado = permisos.includes(
+    "administradores.desactivar"
   );
 
-  const [
-    modoFormulario,
-    setModoFormulario,
-  ] = useState(null);
+  // ===================================================
+  // ESTADOS
+  // ===================================================
 
-  const [
-    administradorEditar,
-    setAdministradorEditar,
-  ] = useState(null);
+  const [administradores, setAdministradores] = useState([]);
 
-  const [
-    administradorVer,
-    setAdministradorVer,
-  ] = useState(null);
+  const [laboratorios, setLaboratorios] = useState([]);
 
-  const [
-    administradorDetalle,
-    setAdministradorDetalle,
-  ] = useState(null);
+  const [cargando, setCargando] = useState(true);
 
-  const [
-    mostrarPassword,
-    setMostrarPassword,
-  ] = useState(false);
+  const [guardando, setGuardando] = useState(false);
 
-  const [
-    mostrarConfirmacion,
-    setMostrarConfirmacion,
-  ] = useState(false);
+  const [mensaje, setMensaje] = useState(null);
 
+  const [errorCorreo, setErrorCorreo] = useState("");
+
+  const [busqueda, setBusqueda] = useState("");
+
+  const [mostrarFiltros, setMostrarFiltros] = useState(false);
+
+  const [filtroLaboratorio, setFiltroLaboratorio] =
+    useState("todos");
+
+  const [filtroEstado, setFiltroEstado] = useState("todos");
+
+  const [formulario, setFormulario] = useState(formularioInicial);
+
+  const [modoFormulario, setModoFormulario] = useState(null);
+
+  const [administradorEditar, setAdministradorEditar] =
+    useState(null);
+
+  const [administradorVer, setAdministradorVer] = useState(null);
+
+  const [administradorDetalle, setAdministradorDetalle] =
+    useState(null);
+
+  const [mostrarPassword, setMostrarPassword] = useState(false);
+
+  const [mostrarConfirmacion, setMostrarConfirmacion] =
+    useState(false);
+
+  const [usuarioPassword, setUsuarioPassword] = useState(null);
+
+  const [nuevaPassword, setNuevaPassword] = useState("");
+
+  const [confirmarNuevaPassword, setConfirmarNuevaPassword] =
+    useState("");
+
+  const [verNuevaPassword, setVerNuevaPassword] = useState(false);
+
+  // ===================================================
+  // MENSAJES
+  // ===================================================
 
   useEffect(() => {
-    if (!mensaje) {
-      return undefined;
-    }
+    if (!mensaje) return undefined;
 
-    const temporizador =
-      window.setTimeout(
-        () => {
-          setMensaje(null);
-        },
-        4000
-      );
+    const temporizador = window.setTimeout(() => {
+      setMensaje(null);
+    }, 4000);
 
-    return () => {
-      window.clearTimeout(
-        temporizador
-      );
-    };
+    return () => window.clearTimeout(temporizador);
   }, [mensaje]);
 
-
-  const mostrarMensaje = (
-    tipo,
-    texto
-  ) => {
-    setMensaje({
-      tipo,
-      texto,
-    });
+  const mostrarMensaje = (tipo, texto) => {
+    setMensaje({ tipo, texto });
   };
 
+  // ===================================================
+  // CARGAR ADMINISTRADORES Y LABORATORIOS
+  // ===================================================
 
-  const cargarDatos =
-    useCallback(
-      async () => {
-        if (!puedeVer) {
-          setCargando(false);
-          return;
-        }
+  const cargarDatos = useCallback(async () => {
+    if (!puedeVer) {
+      setCargando(false);
+      return;
+    }
 
-        try {
-          setCargando(true);
+    try {
+      setCargando(true);
 
-          const [
-            resultadoAdministradores,
-            resultadoLaboratorios,
-          ] = await Promise.all([
-            obtenerAdministradores(),
-            obtenerLaboratoriosAdministradores(),
-          ]);
+      const [
+        resultadoAdministradores,
+        resultadoLaboratorios,
+      ] = await Promise.all([
+        obtenerAdministradores(),
+        obtenerLaboratoriosAdministradores(),
+      ]);
 
-          setAdministradores(
-            Array.isArray(
-              resultadoAdministradores
-            )
-              ? resultadoAdministradores
-              : []
-          );
+      setAdministradores(
+        Array.isArray(resultadoAdministradores)
+          ? resultadoAdministradores
+          : []
+      );
 
-          setLaboratorios(
-            Array.isArray(
-              resultadoLaboratorios
-            )
-              ? resultadoLaboratorios
-              : []
-          );
+      setLaboratorios(
+        Array.isArray(resultadoLaboratorios)
+          ? resultadoLaboratorios
+          : []
+      );
+    } catch (error) {
+      console.error("Error cargando administradores:", error);
 
-        } catch (error) {
-          console.error(
-            "Error cargando administradores:",
-            error
-          );
-
-          mostrarMensaje(
-            "error",
-            error?.message ||
-              "No se pudo cargar la información."
-          );
-
-        } finally {
-          setCargando(false);
-        }
-      },
-      [puedeVer]
-    );
-
+      mostrarMensaje(
+        "error",
+        error?.message || "No se pudo cargar la información."
+      );
+    } finally {
+      setCargando(false);
+    }
+  }, [puedeVer]);
 
   useEffect(() => {
     cargarDatos();
   }, [cargarDatos]);
 
+  // ===================================================
+  // MAPA DE LABORATORIOS
+  // ===================================================
 
-  const mapaLaboratorios =
-    useMemo(
-      () => {
-        return new Map(
-          laboratorios.map(
-            (laboratorio) => [
-              laboratorio.id,
-              laboratorio,
-            ]
-          )
-        );
-      },
-      [laboratorios]
+  const mapaLaboratorios = useMemo(() => {
+    return new Map(
+      laboratorios.map((laboratorio) => [
+        laboratorio.id,
+        laboratorio,
+      ])
     );
+  }, [laboratorios]);
 
+  const nombreLaboratorio = (laboratorioId) => {
+    const laboratorio = mapaLaboratorios.get(laboratorioId);
 
-  const nombreLaboratorio = (
-    laboratorioId
-  ) => {
-    const laboratorio =
-      mapaLaboratorios.get(
-        laboratorioId
-      );
-
-    return (
-      laboratorio?.nombre ||
-      "Laboratorio no disponible"
-    );
+    return laboratorio?.nombre || "Laboratorio no disponible";
   };
 
+  // ===================================================
+  // NUEVO: LABORATORIOS DISPONIBLES
+  // ===================================================
 
-  const administradoresFiltrados =
-    useMemo(() => {
-      const texto =
-        busqueda
-          .trim()
-          .toLowerCase();
+  const laboratoriosDisponibles = useMemo(() => {
+    // Un laboratorio está ocupado si tiene al menos
+    // un administrador registrado, activo o inactivo.
 
-      return administradores.filter(
-        (administrador) => {
-          const laboratorio =
-            mapaLaboratorios.get(
-              administrador.laboratorioId
-            );
-
-          const coincideBusqueda =
-            texto === "" ||
-            [
-              administrador.nombre,
-              administrador.apellido,
-              administrador.email,
-              laboratorio?.nombre,
-              laboratorio?.nombreVisible,
-            ].some(
-              (valor) =>
-                String(
-                  valor || ""
-                )
-                  .toLowerCase()
-                  .includes(texto)
-            );
-
-          const coincideLaboratorio =
-            filtroLaboratorio ===
-              "todos" ||
-            administrador.laboratorioId ===
-              filtroLaboratorio;
-
-          let coincideEstado =
-            true;
-
+    const laboratoriosOcupados = new Set(
+      administradores
+        .filter((administrador) => {
           if (
-            filtroEstado ===
-            "activo"
+            modoFormulario === "editar" &&
+            administradorEditar &&
+            administrador.id === administradorEditar.id
           ) {
-            coincideEstado =
-              administrador.activo ===
-              true;
+            return false;
           }
 
-          if (
-            filtroEstado ===
-            "inactivo"
-          ) {
-            coincideEstado =
-              administrador.activo !==
-              true;
-          }
-
-          return (
-            coincideBusqueda &&
-            coincideLaboratorio &&
-            coincideEstado
-          );
-        }
-      );
-    }, [
-      administradores,
-      busqueda,
-      filtroLaboratorio,
-      filtroEstado,
-      mapaLaboratorios,
-    ]);
-
-
-  const limpiarFiltros =
-    () => {
-      setBusqueda("");
-      setFiltroLaboratorio(
-        "todos"
-      );
-      setFiltroEstado(
-        "todos"
-      );
-    };
-
-
-  const abrirCrear =
-    () => {
-      setFormulario(
-        formularioInicial
-      );
-
-      setAdministradorEditar(
-        null
-      );
-
-      setMostrarPassword(false);
-      setMostrarConfirmacion(false);
-      setModoFormulario("crear");
-      setMensaje(null);
-    };
-
-
-  const abrirEditar = (
-    administrador
-  ) => {
-    setAdministradorEditar(
-      administrador
+          return Boolean(administrador.laboratorioId);
+        })
+        .map((administrador) =>
+          String(administrador.laboratorioId).trim()
+        )
     );
+
+    return laboratorios.filter((laboratorio) => {
+      const laboratorioId = String(laboratorio.id).trim();
+
+      const estaActivo = laboratorio.activo === true;
+
+      const estaOcupado = laboratoriosOcupados.has(laboratorioId);
+
+      const esLaboratorioActual =
+        modoFormulario === "editar" &&
+        administradorEditar?.laboratorioId === laboratorio.id;
+
+      // Al editar se conserva disponible su laboratorio.
+      if (esLaboratorioActual) {
+        return true;
+      }
+
+      // Al crear solamente aparecen laboratorios libres y activos.
+      return estaActivo && !estaOcupado;
+    });
+  }, [
+    administradores,
+    laboratorios,
+    modoFormulario,
+    administradorEditar,
+  ]);
+
+  // ===================================================
+  // FILTROS
+  // ===================================================
+
+  const administradoresFiltrados = useMemo(() => {
+    const texto = busqueda.trim().toLowerCase();
+
+    return administradores.filter((administrador) => {
+      const laboratorio = mapaLaboratorios.get(
+        administrador.laboratorioId
+      );
+
+      const coincideBusqueda =
+        texto === "" ||
+        [
+          administrador.nombre,
+          administrador.apellido,
+          administrador.email,
+          laboratorio?.nombre,
+          laboratorio?.nombreVisible,
+        ].some((valor) =>
+          String(valor || "").toLowerCase().includes(texto)
+        );
+
+      const coincideLaboratorio =
+        filtroLaboratorio === "todos" ||
+        administrador.laboratorioId === filtroLaboratorio;
+
+      let coincideEstado = true;
+
+      if (filtroEstado === "activo") {
+        coincideEstado = administrador.activo === true;
+      }
+
+      if (filtroEstado === "inactivo") {
+        coincideEstado = administrador.activo !== true;
+      }
+
+      return (
+        coincideBusqueda &&
+        coincideLaboratorio &&
+        coincideEstado
+      );
+    });
+  }, [
+    administradores,
+    busqueda,
+    filtroLaboratorio,
+    filtroEstado,
+    mapaLaboratorios,
+  ]);
+
+  const limpiarFiltros = () => {
+    setBusqueda("");
+    setFiltroLaboratorio("todos");
+    setFiltroEstado("todos");
+  };
+
+  // ===================================================
+  // ABRIR FORMULARIO CREAR
+  // ===================================================
+
+  const abrirCrear = async () => {
+    setFormulario(formularioInicial);
+    setAdministradorEditar(null);
+    setMostrarPassword(false);
+    setMostrarConfirmacion(false);
+    setErrorCorreo("");
+    setMensaje(null);
+
+    // Actualizar datos antes de seleccionar laboratorio.
+    await cargarDatos();
+
+    setModoFormulario("crear");
+  };
+
+  // ===================================================
+  // ABRIR FORMULARIO EDITAR
+  // ===================================================
+
+  const abrirEditar = (administrador) => {
+    setAdministradorEditar(administrador);
 
     setFormulario({
-      nombre:
-        administrador.nombre ||
-        "",
-
-      apellido:
-        administrador.apellido ||
-        "",
-
-      email:
-        administrador.email ||
-        "",
-
-      laboratorioId:
-        administrador.laboratorioId ||
-        "",
-
-      password:
-        "",
-
-      confirmarPassword:
-        "",
-
+      nombre: administrador.nombre || "",
+      apellido: administrador.apellido || "",
+      email: administrador.email || "",
+      laboratorioId: administrador.laboratorioId || "",
+      password: "",
+      confirmarPassword: "",
       requiereVerificacionEmail:
-        administrador.requiereVerificacionEmail ===
-        true,
+        administrador.requiereVerificacionEmail === true,
     });
 
-    setModoFormulario(
-      "editar"
-    );
-
+    setErrorCorreo("");
+    setModoFormulario("editar");
     setMensaje(null);
   };
 
+  // ===================================================
+  // CERRAR FORMULARIO
+  // ===================================================
 
-  const cerrarFormulario =
-    () => {
-      if (guardando) {
-        return;
-      }
+  const cerrarFormularioForzado = () => {
+    setModoFormulario(null);
+    setAdministradorEditar(null);
+    setFormulario(formularioInicial);
+    setMostrarPassword(false);
+    setMostrarConfirmacion(false);
+    setErrorCorreo("");
+  };
 
-      setModoFormulario(null);
-      setAdministradorEditar(null);
+  const cerrarFormulario = () => {
+    if (guardando) return;
+    cerrarFormularioForzado();
+  };
 
-      setFormulario(
-        formularioInicial
-      );
+  // ===================================================
+  // CAMBIOS DEL FORMULARIO
+  // ===================================================
 
-      setMostrarPassword(false);
-      setMostrarConfirmacion(false);
-    };
-
-
-  const manejarCambio = (
-    evento
-  ) => {
+  const manejarCambio = (evento) => {
     const {
       name,
       value,
@@ -443,295 +372,234 @@ function SuperAdminAdministradores({
 
     if (name === "email") {
       const correo = value.trim().toLowerCase();
+
       const duplicado = administradores.some(
-        (item) => (item.email || "").trim().toLowerCase() === correo
+        (item) =>
+          (item.email || "").trim().toLowerCase() === correo
       );
-      setErrorCorreo(duplicado ? "Este correo electrónico ya está registrado. Utiliza otro correo." : "");
+
+      setErrorCorreo(
+        duplicado
+          ? "Este correo electrónico ya está registrado. Utiliza otro correo."
+          : ""
+      );
     }
 
-    setFormulario(
-      (anterior) => ({
-        ...anterior,
-
-        [name]:
-          type === "checkbox"
-            ? checked
-            : value,
-      })
-    );
+    setFormulario((anterior) => ({
+      ...anterior,
+      [name]: type === "checkbox" ? checked : value,
+    }));
   };
 
+  // ===================================================
+  // VALIDAR FORMULARIO
+  // ===================================================
 
-  const validarFormulario =
-    () => {
-      if (
-        formulario.nombre.trim() ===
-        ""
-      ) {
-        return "Ingresa el nombre.";
-      }
+  const validarFormulario = () => {
+    if (!formulario.nombre.trim()) {
+      return "Ingresa el nombre.";
+    }
 
-      if (
-        formulario.apellido.trim() ===
-        ""
-      ) {
-        return "Ingresa el apellido.";
-      }
+    if (!formulario.apellido.trim()) {
+      return "Ingresa el apellido.";
+    }
 
-      if (
-        formulario.laboratorioId ===
-        ""
-      ) {
-        return "Selecciona un laboratorio.";
-      }
+    if (!formulario.laboratorioId) {
+      return "Selecciona un laboratorio.";
+    }
 
-      if (
-        modoFormulario ===
-        "crear"
-      ) {
-        const correoValido =
-          /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    // NUEVO: Validar laboratorio disponible.
 
-        if (
-          !correoValido.test(
-            formulario.email
-              .trim()
-          )
-        ) {
-          return "Ingresa un correo electrónico válido.";
-        }
+    const laboratorioSeleccionado = laboratoriosDisponibles.find(
+      (laboratorio) =>
+        laboratorio.id === formulario.laboratorioId
+    );
 
-        if (
-          !passwordSeguro(
-            formulario.password
-          )
-        ) {
-          return "La contraseña debe tener al menos 8 caracteres, una mayúscula, una minúscula, un número y un carácter especial.";
-        }
-
-        if (
-          formulario.password !==
-          formulario.confirmarPassword
-        ) {
-          return "Las contraseñas no coinciden.";
-        }
-      }
-
-      return "";
-    };
-
-
-  const guardar =
-    async (
-      evento
-    ) => {
-      evento.preventDefault();
-
-      if (modoFormulario === "crear" && errorCorreo) {
-        mostrarMensaje("error", errorCorreo);
-        return;
-      }
-
-      const validacion =
-        validarFormulario();
-
-      if (validacion) {
-        mostrarMensaje(
-          "error",
-          validacion
-        );
-
-        return;
-      }
-
-      try {
-        setGuardando(true);
-
-        if (
-          modoFormulario ===
-          "crear"
-        ) {
-          if (!puedeCrear) {
-            throw new Error(
-              "No tienes permiso para registrar administradores."
-            );
-          }
-
-          const resultado =
-            await crearAdministrador({
-              nombre:
-                formulario.nombre,
-
-              apellido:
-                formulario.apellido,
-
-              email:
-                formulario.email,
-
-              password:
-                formulario.password,
-
-              laboratorioId:
-                formulario.laboratorioId,
-
-              requiereVerificacionEmail:
-                formulario.requiereVerificacionEmail,
-            });
-
-          cerrarFormularioForzado();
-
-          await cargarDatos();
-
-          mostrarMensaje(
-            "exito",
-            resultado.verificacionEnviada
-              ? "Administrador registrado correctamente. Se envió un correo de verificación."
-              : "Administrador registrado correctamente."
-          );
-
-        } else {
-          if (
-            !administradorEditar
-          ) {
-            return;
-          }
-
-          if (!puedeEditar) {
-            throw new Error(
-              "No tienes permiso para modificar administradores."
-            );
-          }
-
-          await actualizarAdministrador(
-            administradorEditar.id,
-            {
-              nombre:
-                formulario.nombre,
-
-              apellido:
-                formulario.apellido,
-
-              laboratorioId:
-                formulario.laboratorioId,
-            }
-          );
-
-          cerrarFormularioForzado();
-
-          await cargarDatos();
-
-          mostrarMensaje(
-            "exito",
-            "Administrador actualizado correctamente."
-          );
-        }
-
-      } catch (error) {
-        console.error(
-          "Error guardando administrador:",
-          error
-        );
-
-        const detalleError = (error?.message || "").toLowerCase();
-        if (error?.code === "auth/email-already-in-use" ||
-            detalleError.includes("ya existe") ||
-            detalleError.includes("ya está registrado") ||
-            detalleError.includes("already-in-use")) {
-          const advertencia = "Este correo electrónico ya está registrado. Utiliza otro correo.";
-          setErrorCorreo(advertencia);
-          mostrarMensaje("error", advertencia);
-          return;
-        }
-
-
-        if (
-          error?.code ===
-          "permission-denied"
-        ) {
-          mostrarMensaje(
-            "error",
-            "No tienes permisos para realizar esta operación."
-          );
-
-        } else {
-          mostrarMensaje(
-            "error",
-            error?.message ||
-              "No se pudo guardar la información."
-          );
-        }
-
-      } finally {
-        setGuardando(false);
-      }
-    };
-
-
-  const cerrarFormularioForzado =
-    () => {
-      setModoFormulario(null);
-      setAdministradorEditar(null);
-      setFormulario(
-        formularioInicial
+    if (!laboratorioSeleccionado) {
+      return (
+        "El laboratorio seleccionado ya tiene un administrador " +
+        "asignado o no está disponible."
       );
-      setMostrarPassword(false);
-      setMostrarConfirmacion(false);
-    };
+    }
 
+    if (modoFormulario === "crear") {
+      const correoValido = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-  const cambiarEstado =
-    async (
-      administrador
-    ) => {
+      if (!correoValido.test(formulario.email.trim())) {
+        return "Ingresa un correo electrónico válido.";
+      }
+
+      if (!passwordSeguro(formulario.password)) {
+        return (
+          "La contraseña debe tener al menos 8 caracteres, " +
+          "una mayúscula, una minúscula, un número y " +
+          "un carácter especial."
+        );
+      }
+
       if (
-        !puedeCambiarEstado
+        formulario.password !== formulario.confirmarPassword
       ) {
-        return;
+        return "Las contraseñas no coinciden.";
       }
+    }
 
-      const nuevoEstado =
-        !administrador.activo;
+    return "";
+  };
 
-      const confirmar =
-        window.confirm(
-          nuevoEstado
-            ? `¿Deseas activar la cuenta de ${administrador.nombre} ${administrador.apellido}?`
-            : `¿Deseas desactivar la cuenta de ${administrador.nombre} ${administrador.apellido}?`
-        );
+  // ===================================================
+  // GUARDAR ADMINISTRADOR
+  // ===================================================
 
-      if (!confirmar) {
-        return;
-      }
+  const guardar = async (evento) => {
+    evento.preventDefault();
 
-      try {
-        await cambiarEstadoAdministrador(
-          administrador.id,
-          nuevoEstado
-        );
+    if (modoFormulario === "crear" && errorCorreo) {
+      mostrarMensaje("error", errorCorreo);
+      return;
+    }
+
+    const validacion = validarFormulario();
+
+    if (validacion) {
+      mostrarMensaje("error", validacion);
+      return;
+    }
+
+    try {
+      setGuardando(true);
+
+      if (modoFormulario === "crear") {
+        if (!puedeCrear) {
+          throw new Error(
+            "No tienes permiso para registrar administradores."
+          );
+        }
+
+        const resultado = await crearAdministrador({
+          nombre: formulario.nombre,
+          apellido: formulario.apellido,
+          email: formulario.email,
+          password: formulario.password,
+          laboratorioId: formulario.laboratorioId,
+          requiereVerificacionEmail:
+            formulario.requiereVerificacionEmail,
+        });
+
+        cerrarFormularioForzado();
 
         await cargarDatos();
 
         mostrarMensaje(
           "exito",
-          nuevoEstado
-            ? "Administrador activado correctamente."
-            : "Administrador desactivado correctamente."
+          resultado.verificacionEnviada
+            ? "Administrador registrado correctamente. Se envió un correo de verificación."
+            : "Administrador registrado correctamente."
         );
+      } else {
+        if (!administradorEditar) return;
 
-      } catch (error) {
-        console.error(
-          "Error cambiando estado:",
-          error
+        if (!puedeEditar) {
+          throw new Error(
+            "No tienes permiso para modificar administradores."
+          );
+        }
+
+        await actualizarAdministrador(administradorEditar.id, {
+          nombre: formulario.nombre,
+          apellido: formulario.apellido,
+          laboratorioId: formulario.laboratorioId,
+        });
+
+        cerrarFormularioForzado();
+
+        await cargarDatos();
+
+        mostrarMensaje(
+          "exito",
+          "Administrador actualizado correctamente."
         );
+      }
+    } catch (error) {
+      console.error("Error guardando administrador:", error);
 
+      const detalleError = (error?.message || "").toLowerCase();
+
+      if (
+        error?.code === "auth/email-already-in-use" ||
+        detalleError.includes("ya existe") ||
+        detalleError.includes("ya está registrado") ||
+        detalleError.includes("already-in-use")
+      ) {
+        const advertencia =
+          "Este correo electrónico ya está registrado. Utiliza otro correo.";
+
+        setErrorCorreo(advertencia);
+        mostrarMensaje("error", advertencia);
+        return;
+      }
+
+      if (error?.code === "permission-denied") {
+        mostrarMensaje(
+          "error",
+          "No tienes permisos para realizar esta operación."
+        );
+      } else {
         mostrarMensaje(
           "error",
           error?.message ||
-            "No se pudo cambiar el estado."
+            "No se pudo guardar la información."
         );
       }
-    };
+    } finally {
+      setGuardando(false);
+    }
+  };
 
+  // ===================================================
+  // CAMBIAR ESTADO
+  // ===================================================
+
+  const cambiarEstado = async (administrador) => {
+    if (!puedeCambiarEstado) return;
+
+    const nuevoEstado = !administrador.activo;
+
+    const confirmar = window.confirm(
+      nuevoEstado
+        ? `¿Deseas activar la cuenta de ${administrador.nombre} ${administrador.apellido}?`
+        : `¿Deseas desactivar la cuenta de ${administrador.nombre} ${administrador.apellido}?`
+    );
+
+    if (!confirmar) return;
+
+    try {
+      await cambiarEstadoAdministrador(
+        administrador.id,
+        nuevoEstado
+      );
+
+      await cargarDatos();
+
+      mostrarMensaje(
+        "exito",
+        nuevoEstado
+          ? "Administrador activado correctamente."
+          : "Administrador desactivado correctamente."
+      );
+    } catch (error) {
+      console.error("Error cambiando estado:", error);
+
+      mostrarMensaje(
+        "error",
+        error?.message || "No se pudo cambiar el estado."
+      );
+    }
+  };
+
+  // ===================================================
+  // RESTABLECER CONTRASEÑA
+  // ===================================================
 
   const abrirRestablecerPassword = (administrador) => {
     setUsuarioPassword(administrador);
@@ -743,81 +611,83 @@ function SuperAdminAdministradores({
 
   const guardarNuevaPassword = async (evento) => {
     evento.preventDefault();
+
     if (!usuarioPassword?.id) return;
+
     if (!passwordSeguro(nuevaPassword)) {
-      mostrarMensaje("error", "La contraseña debe tener mínimo 8 caracteres, mayúscula, minúscula, número y carácter especial.");
+      mostrarMensaje(
+        "error",
+        "La contraseña debe tener mínimo 8 caracteres, mayúscula, minúscula, número y carácter especial."
+      );
       return;
     }
+
     if (nuevaPassword !== confirmarNuevaPassword) {
       mostrarMensaje("error", "Las contraseñas no coinciden.");
       return;
     }
+
     try {
       setGuardando(true);
-      await restablecerPasswordUsuario(usuarioPassword.id, nuevaPassword);
+
+      await restablecerPasswordUsuario(
+        usuarioPassword.id,
+        nuevaPassword
+      );
+
       setUsuarioPassword(null);
       setNuevaPassword("");
       setConfirmarNuevaPassword("");
-      mostrarMensaje("exito", "Contraseña actualizada correctamente.");
+
+      mostrarMensaje(
+        "exito",
+        "Contraseña actualizada correctamente."
+      );
     } catch (error) {
-      mostrarMensaje("error", error?.message || "No se pudo cambiar la contraseña.");
+      mostrarMensaje(
+        "error",
+        error?.message || "No se pudo cambiar la contraseña."
+      );
     } finally {
       setGuardando(false);
     }
   };
 
-  const formatearFecha = (
-    fecha
-  ) => {
-    if (!fecha) {
-      return "No registrada";
-    }
+  // ===================================================
+  // FORMATEAR FECHA
+  // ===================================================
+
+  const formatearFecha = (fecha) => {
+    if (!fecha) return "No registrada";
 
     try {
-      if (
-        typeof fecha.toDate ===
-        "function"
-      ) {
-        return fecha
-          .toDate()
-          .toLocaleString(
-            "es-BO"
-          );
+      if (typeof fecha.toDate === "function") {
+        return fecha.toDate().toLocaleString("es-BO");
       }
 
       if (fecha.seconds) {
         return new Date(
-          fecha.seconds *
-            1000
-        ).toLocaleString(
-          "es-BO"
-        );
+          fecha.seconds * 1000
+        ).toLocaleString("es-BO");
       }
 
-      return new Date(
-        fecha
-      ).toLocaleString(
-        "es-BO"
-      );
-
+      return new Date(fecha).toLocaleString("es-BO");
     } catch {
       return "No registrada";
     }
   };
-  
 
+  // ===================================================
+  // ACCESO RESTRINGIDO
+  // ===================================================
 
   if (!puedeVer) {
     return (
       <main className="admins-page">
         <section className="admins-access">
-          <div className="admins-access-icon">
-            🔒
-          </div>
+          <div className="admins-access-icon">🔒</div>
 
-          <h1>
-            Acceso restringido
-          </h1>
+          <h1>Acceso restringido</h1>
 
           <p>
             No tienes autorización para consultar los administradores.
@@ -835,9 +705,14 @@ function SuperAdminAdministradores({
     );
   }
 
+  // ===================================================
+  // INTERFAZ PRINCIPAL
+  // ===================================================
 
   return (
     <main className="admins-page">
+
+      {/* ENCABEZADO */}
 
       <header className="admins-header">
         <div>
@@ -849,12 +724,11 @@ function SuperAdminAdministradores({
             ← Dashboard
           </button>
 
-          <h1>
-            Administradores
-          </h1>
+          <h1>Administradores</h1>
 
           <p>
-            Gestiona los responsables asignados a los laboratorios de la plataforma.
+            Gestiona los responsables asignados a los
+            laboratorios de la plataforma.
           </p>
         </div>
 
@@ -862,39 +736,32 @@ function SuperAdminAdministradores({
           <button
             type="button"
             className="admins-primary"
-            onClick={
-              abrirCrear
-            }
+            onClick={abrirCrear}
           >
             + Nuevo administrador
           </button>
         )}
       </header>
 
+      {/* MENSAJES */}
 
       {mensaje && (
-        <div
-          className={`admins-message ${mensaje.tipo}`}
-        >
+        <div className={`admins-message ${mensaje.tipo}`}>
           <span>
-            {mensaje.tipo ===
-            "exito"
-              ? "✓"
-              : "!"}
+            {mensaje.tipo === "exito" ? "✓" : "!"}
           </span>
 
           {mensaje.texto}
         </div>
       )}
 
+      {/* ESTADÍSTICAS */}
 
       <section className="admins-stats">
         <Resumen
           icono="👤"
           titulo="Administradores"
-          valor={
-            administradores.length
-          }
+          valor={administradores.length}
           texto="Total registrado"
           clase="blue"
         />
@@ -903,10 +770,7 @@ function SuperAdminAdministradores({
           icono="✓"
           titulo="Activos"
           valor={
-            administradores.filter(
-              (item) =>
-                item.activo
-            ).length
+            administradores.filter((item) => item.activo).length
           }
           texto="Cuentas habilitadas"
           clase="green"
@@ -916,10 +780,7 @@ function SuperAdminAdministradores({
           icono="○"
           titulo="Inactivos"
           valor={
-            administradores.filter(
-              (item) =>
-                !item.activo
-            ).length
+            administradores.filter((item) => !item.activo).length
           }
           texto="Cuentas deshabilitadas"
           clase="red"
@@ -928,30 +789,23 @@ function SuperAdminAdministradores({
         <Resumen
           icono="🏥"
           titulo="Laboratorios"
-          valor={
-            laboratorios.length
-          }
+          valor={laboratorios.length}
           texto="Establecimientos"
           clase="purple"
         />
       </section>
 
+      {/* BUSCADOR */}
 
       <section className="admins-toolbar">
         <div className="admins-search">
-          <span>
-            🔎
-          </span>
+          <span>🔎</span>
 
           <input
             type="text"
             value={busqueda}
-            onChange={(
-              evento
-            ) =>
-              setBusqueda(
-                evento.target.value
-              )
+            onChange={(evento) =>
+              setBusqueda(evento.target.value)
             }
             placeholder="Buscar por nombre, apellido, correo o laboratorio..."
           />
@@ -964,38 +818,27 @@ function SuperAdminAdministradores({
               ? "admins-filter active"
               : "admins-filter"
           }
-          onClick={() =>
-            setMostrarFiltros(
-              !mostrarFiltros
-            )
-          }
+          onClick={() => setMostrarFiltros(!mostrarFiltros)}
         >
           Filtros
 
-          {(
-            filtroLaboratorio !==
-              "todos" ||
-            filtroEstado !==
-              "todos"
-          ) && (
+          {(filtroLaboratorio !== "todos" ||
+            filtroEstado !== "todos") && (
             <span className="admins-filter-dot" />
           )}
         </button>
       </section>
 
+      {/* FILTROS */}
 
       {mostrarFiltros && (
         <section className="admins-filters">
           <div className="admins-filter-header">
-            <h3>
-              Filtrar resultados
-            </h3>
+            <h3>Filtrar resultados</h3>
 
             <button
               type="button"
-              onClick={
-                limpiarFiltros
-              }
+              onClick={limpiarFiltros}
             >
               Limpiar filtros
             </button>
@@ -1003,87 +846,61 @@ function SuperAdminAdministradores({
 
           <div className="admins-filter-grid">
             <div className="admins-field">
-              <label>
-                Laboratorio
-              </label>
+              <label>Laboratorio</label>
 
               <select
-                value={
-                  filtroLaboratorio
-                }
-                onChange={(
-                  evento
-                ) =>
-                  setFiltroLaboratorio(
-                    evento.target.value
-                  )
+                value={filtroLaboratorio}
+                onChange={(evento) =>
+                  setFiltroLaboratorio(evento.target.value)
                 }
               >
                 <option value="todos">
                   Todos los laboratorios
                 </option>
 
-                {laboratorios.map(
-                  (laboratorio) => (
-                    <option
-                      key={
-                        laboratorio.id
-                      }
-                      value={
-                        laboratorio.id
-                      }
-                    >
-                      {laboratorio.nombre}
-                    </option>
-                  )
-                )}
+                {laboratorios.map((laboratorio) => (
+                  <option
+                    key={laboratorio.id}
+                    value={laboratorio.id}
+                  >
+                    {laboratorio.nombre}
+                  </option>
+                ))}
               </select>
             </div>
 
             <div className="admins-field">
-              <label>
-                Estado
-              </label>
+              <label>Estado</label>
 
               <select
-                value={
-                  filtroEstado
-                }
-                onChange={(
-                  evento
-                ) =>
-                  setFiltroEstado(
-                    evento.target.value
-                  )
+                value={filtroEstado}
+                onChange={(evento) =>
+                  setFiltroEstado(evento.target.value)
                 }
               >
                 <option value="todos">
                   Todos los estados
                 </option>
 
-                <option value="activo">
-                  Activos
-                </option>
+                <option value="activo">Activos</option>
 
-                <option value="inactivo">
-                  Inactivos
-                </option>
+                <option value="inactivo">Inactivos</option>
               </select>
             </div>
           </div>
         </section>
       )}
 
+      {/* LISTA DE ADMINISTRADORES */}
 
       <section className="admins-list">
         <div className="admins-list-header">
           <div>
-            <h2>
-              Responsables registrados
-            </h2>
+            <h2>Responsables registrados</h2>
 
             <p>
-              Consulta y administra las cuentas responsables de cada laboratorio.
+              Consulta y administra las cuentas responsables
+              de cada laboratorio.
             </p>
           </div>
 
@@ -1092,26 +909,17 @@ function SuperAdminAdministradores({
           </span>
         </div>
 
-
         {cargando ? (
           <div className="admins-empty">
             <div className="admins-spinner" />
 
-            <p>
-              Cargando administradores...
-            </p>
+            <p>Cargando administradores...</p>
           </div>
-
-        ) : administradoresFiltrados.length ===
-          0 ? (
+        ) : administradoresFiltrados.length === 0 ? (
           <div className="admins-empty">
-            <div className="admins-empty-icon">
-              🔎
-            </div>
+            <div className="admins-empty-icon">🔎</div>
 
-            <h3>
-              No se encontraron resultados
-            </h3>
+            <h3>No se encontraron resultados</h3>
 
             <p>
               Prueba con otra búsqueda o modifica los filtros.
@@ -1119,196 +927,152 @@ function SuperAdminAdministradores({
 
             <button
               type="button"
-              onClick={
-                limpiarFiltros
-              }
+              onClick={limpiarFiltros}
             >
               Limpiar filtros
             </button>
           </div>
-
         ) : (
           <div className="admins-table-wrapper">
             <table className="admins-table">
-
               <thead>
                 <tr>
-                  <th>
-                    Administrador
-                  </th>
-
-                  <th>
-                    Correo
-                  </th>
-
-                  <th>
-                    Laboratorio
-                  </th>
-
-                  <th>
-                    Estado
-                  </th>
-
-                  <th>
-                    Acciones
-                  </th>
+                  <th>Administrador</th>
+                  <th>Correo</th>
+                  <th>Laboratorio</th>
+                  <th>Estado</th>
+                  <th>Acciones</th>
                 </tr>
               </thead>
 
-
               <tbody>
-                {administradoresFiltrados.map(
-                  (administrador) => (
-                    <tr
-                      key={
-                        administrador.id
-                      }
-                    >
-                      <td>
-                        <div className="admins-user">
-                          <div className="admins-avatar">
-                            {(
-                              administrador.nombre ||
-                              "A"
-                            )
-                              .charAt(0)
-                              .toUpperCase()}
-                          </div>
-
-                          <div>
-                            <strong>
-                              {administrador.nombre}{" "}
-                              {administrador.apellido}
-                            </strong>
-
-                            <span>
-                              Administrador
-                            </span>
-                          </div>
+                {administradoresFiltrados.map((administrador) => (
+                  <tr key={administrador.id}>
+                    <td>
+                      <div className="admins-user">
+                        <div className="admins-avatar">
+                          {(administrador.nombre || "A")
+                            .charAt(0)
+                            .toUpperCase()}
                         </div>
-                      </td>
 
+                        <div>
+                          <strong>
+                            {administrador.nombre}{" "}
+                            {administrador.apellido}
+                          </strong>
 
-                      <td>
-                        {administrador.email}
-                      </td>
-
-
-                      <td>
-                        <div className="admins-lab-cell">
-                          <span className="admins-lab-icon">
-                            🏥
-                          </span>
-
-                          <span>
-                            {nombreLaboratorio(
-                              administrador.laboratorioId
-                            )}
-                          </span>
+                          <span>Administrador</span>
                         </div>
-                      </td>
+                      </div>
+                    </td>
 
+                    <td>{administrador.email}</td>
 
-                      <td>
-                        <span
-                          className={
-                            administrador.activo
-                              ? "admins-status active"
-                              : "admins-status inactive"
+                    <td>
+                      <div className="admins-lab-cell">
+                        <span className="admins-lab-icon">
+                          🏥
+                        </span>
+
+                        <span>
+                          {nombreLaboratorio(
+                            administrador.laboratorioId
+                          )}
+                        </span>
+                      </div>
+                    </td>
+
+                    <td>
+                      <span
+                        className={
+                          administrador.activo
+                            ? "admins-status active"
+                            : "admins-status inactive"
+                        }
+                      >
+                        ●{" "}
+                        {administrador.activo
+                          ? "Activo"
+                          : "Inactivo"}
+                      </span>
+                    </td>
+
+                    <td>
+                      <div className="admins-actions">
+                        <button
+                          type="button"
+                          className="admins-action view"
+                          onClick={() =>
+                            setAdministradorVer(administrador)
                           }
                         >
-                          ●{" "}
-                          {administrador.activo
-                            ? "Activo"
-                            : "Inactivo"}
-                        </span>
-                      </td>
+                          👁 Ver
+                        </button>
 
+                        <button
+                          type="button"
+                          className="admins-action detail"
+                          onClick={() =>
+                            setAdministradorDetalle(administrador)
+                          }
+                        >
+                          📄 Detalle
+                        </button>
 
-                      <td>
-                        <div className="admins-actions">
-                          <button
-                            type="button"
-                            className="admins-action view"
-                            onClick={() =>
-                              setAdministradorVer(
-                                administrador
-                              )
-                            }
-                          >
-                            👁 Ver
-                          </button>
-
-                          <button
-                            type="button"
-                            className="admins-action detail"
-                            onClick={() =>
-                              setAdministradorDetalle(
-                                administrador
-                              )
-                            }
-                          >
-                            📄 Detalle
-                          </button>
-
-                          {puedeEditar && (
-                            <button
-                              type="button"
-                              className="admins-action edit"
-                              onClick={() =>
-                                abrirEditar(
-                                  administrador
-                                )
-                              }
-                            >
-                              ✎ Editar
-                            </button>
-                          )}
-
+                        {puedeEditar && (
                           <button
                             type="button"
                             className="admins-action edit"
                             onClick={() =>
-                              abrirRestablecerPassword(
-                                administrador
-                              )
+                              abrirEditar(administrador)
                             }
-                            disabled={guardando}
                           >
-                            🔑 Restablecer contraseña
+                            ✎ Editar
                           </button>
+                        )}
 
-                          {puedeCambiarEstado && (
-                            <button
-                              type="button"
-                              className={
-                                administrador.activo
-                                  ? "admins-action disable"
-                                  : "admins-action enable"
-                              }
-                              onClick={() =>
-                                cambiarEstado(
-                                  administrador
-                                )
-                              }
-                            >
-                              {administrador.activo
-                                ? "Desactivar"
-                                : "Activar"}
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  )
-                )}
+                        <button
+                          type="button"
+                          className="admins-action edit"
+                          onClick={() =>
+                            abrirRestablecerPassword(administrador)
+                          }
+                          disabled={guardando}
+                        >
+                          🔑 Restablecer contraseña
+                        </button>
+
+                        {puedeCambiarEstado && (
+                          <button
+                            type="button"
+                            className={
+                              administrador.activo
+                                ? "admins-action disable"
+                                : "admins-action enable"
+                            }
+                            onClick={() =>
+                              cambiarEstado(administrador)
+                            }
+                          >
+                            {administrador.activo
+                              ? "Desactivar"
+                              : "Activar"}
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
               </tbody>
-
             </table>
           </div>
         )}
       </section>
 
+      {/* =================================================
+          MODAL PARA RESTABLECER CONTRASEÑA
+      ================================================= */}
 
       {usuarioPassword && (
         <div className="admins-modal-overlay">
@@ -1316,59 +1080,142 @@ function SuperAdminAdministradores({
             <div className="admins-modal-header">
               <div>
                 <h2>Restablecer contraseña</h2>
-                <p>{usuarioPassword.nombre} {usuarioPassword.apellido} — {usuarioPassword.email}</p>
+
+                <p>
+                  {usuarioPassword.nombre}{" "}
+                  {usuarioPassword.apellido} —{" "}
+                  {usuarioPassword.email}
+                </p>
               </div>
-              <button type="button" className="admins-close" disabled={guardando} onClick={() => setUsuarioPassword(null)}>×</button>
+
+              <button
+                type="button"
+                className="admins-close"
+                disabled={guardando}
+                onClick={() => setUsuarioPassword(null)}
+              >
+                ×
+              </button>
             </div>
-            <form className="admins-form" onSubmit={guardarNuevaPassword}>
+
+            <form
+              className="admins-form"
+              onSubmit={guardarNuevaPassword}
+            >
               <div className="admins-form-section">
                 <div className="admins-field">
                   <label>Nueva contraseña *</label>
+
                   <div className="admins-password">
-                    <input type={verNuevaPassword ? "text" : "password"} value={nuevaPassword} onChange={(e) => setNuevaPassword(e.target.value)} autoComplete="new-password" required />
-                    <button type="button" onClick={() => setVerNuevaPassword(!verNuevaPassword)}>{verNuevaPassword ? "Ocultar" : "Ver"}</button>
+                    <input
+                      type={verNuevaPassword ? "text" : "password"}
+                      value={nuevaPassword}
+                      onChange={(evento) =>
+                        setNuevaPassword(evento.target.value)
+                      }
+                      autoComplete="new-password"
+                      required
+                    />
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setVerNuevaPassword(!verNuevaPassword)
+                      }
+                    >
+                      {verNuevaPassword ? "Ocultar" : "Ver"}
+                    </button>
                   </div>
                 </div>
+
                 <div className="admins-field">
                   <label>Confirmar nueva contraseña *</label>
-                  <input type={verNuevaPassword ? "text" : "password"} value={confirmarNuevaPassword} onChange={(e) => setConfirmarNuevaPassword(e.target.value)} autoComplete="new-password" required />
+
+                  <input
+                    type={verNuevaPassword ? "text" : "password"}
+                    value={confirmarNuevaPassword}
+                    onChange={(evento) =>
+                      setConfirmarNuevaPassword(evento.target.value)
+                    }
+                    autoComplete="new-password"
+                    required
+                  />
                 </div>
+
                 <div className="admins-password-rules">
                   <strong>Requisitos de contraseña:</strong>
+
                   <div>
-                    <ReglaPassword correcta={nuevaPassword.length >= 8} texto="Mínimo 8 caracteres" />
-                    <ReglaPassword correcta={/[A-Z]/.test(nuevaPassword)} texto="Una mayúscula" />
-                    <ReglaPassword correcta={/[a-z]/.test(nuevaPassword)} texto="Una minúscula" />
-                    <ReglaPassword correcta={/[0-9]/.test(nuevaPassword)} texto="Un número" />
-                    <ReglaPassword correcta={/[^A-Za-z0-9]/.test(nuevaPassword)} texto="Un carácter especial" />
+                    <ReglaPassword
+                      correcta={nuevaPassword.length >= 8}
+                      texto="Mínimo 8 caracteres"
+                    />
+
+                    <ReglaPassword
+                      correcta={/[A-Z]/.test(nuevaPassword)}
+                      texto="Una mayúscula"
+                    />
+
+                    <ReglaPassword
+                      correcta={/[a-z]/.test(nuevaPassword)}
+                      texto="Una minúscula"
+                    />
+
+                    <ReglaPassword
+                      correcta={/[0-9]/.test(nuevaPassword)}
+                      texto="Un número"
+                    />
+
+                    <ReglaPassword
+                      correcta={/[^A-Za-z0-9]/.test(nuevaPassword)}
+                      texto="Un carácter especial"
+                    />
                   </div>
                 </div>
               </div>
+
               <div className="admins-form-actions">
-                <button type="button" className="admins-secondary" disabled={guardando} onClick={() => setUsuarioPassword(null)}>Cancelar</button>
-                <button type="submit" className="admins-primary" disabled={guardando}>{guardando ? "Guardando..." : "Guardar nueva contraseña"}</button>
+                <button
+                  type="button"
+                  className="admins-secondary"
+                  disabled={guardando}
+                  onClick={() => setUsuarioPassword(null)}
+                >
+                  Cancelar
+                </button>
+
+                <button
+                  type="submit"
+                  className="admins-primary"
+                  disabled={guardando}
+                >
+                  {guardando
+                    ? "Guardando..."
+                    : "Guardar nueva contraseña"}
+                </button>
               </div>
             </form>
           </section>
         </div>
       )}
 
+      {/* =================================================
+          MODAL CREAR / EDITAR ADMINISTRADOR
+      ================================================= */}
+
       {modoFormulario && (
         <div className="admins-modal-overlay">
           <section className="admins-modal admins-form-modal">
-
             <div className="admins-modal-header">
               <div>
                 <h2>
-                  {modoFormulario ===
-                  "crear"
+                  {modoFormulario === "crear"
                     ? "Nuevo administrador"
                     : "Editar administrador"}
                 </h2>
 
                 <p>
-                  {modoFormulario ===
-                  "crear"
+                  {modoFormulario === "crear"
                     ? "Registra una nueva cuenta responsable de laboratorio."
                     : "Actualiza los datos y laboratorio asignado."}
                 </p>
@@ -1377,22 +1224,19 @@ function SuperAdminAdministradores({
               <button
                 type="button"
                 className="admins-close"
-                onClick={
-                  cerrarFormulario
-                }
-                disabled={
-                  guardando
-                }
+                onClick={cerrarFormulario}
+                disabled={guardando}
               >
                 ×
               </button>
             </div>
 
-
             <form
               className="admins-form"
               onSubmit={guardar}
             >
+              {/* INFORMACIÓN PERSONAL */}
+
               <div className="admins-form-section">
                 <div className="admins-section-title">
                   <div className="admins-section-icon">
@@ -1400,9 +1244,7 @@ function SuperAdminAdministradores({
                   </div>
 
                   <div>
-                    <h3>
-                      Información personal
-                    </h3>
+                    <h3>Información personal</h3>
 
                     <p>
                       Datos principales del responsable.
@@ -1412,78 +1254,68 @@ function SuperAdminAdministradores({
 
                 <div className="admins-form-grid">
                   <div className="admins-field">
-                    <label>
-                      Nombre *
-                    </label>
+                    <label>Nombre *</label>
 
                     <input
                       type="text"
                       name="nombre"
-                      value={
-                        formulario.nombre
-                      }
-                      onChange={
-                        manejarCambio
-                      }
+                      value={formulario.nombre}
+                      onChange={manejarCambio}
                       placeholder="Nombre"
+                      required
                     />
                   </div>
 
                   <div className="admins-field">
-                    <label>
-                      Apellido *
-                    </label>
+                    <label>Apellido *</label>
 
                     <input
                       type="text"
                       name="apellido"
-                      value={
-                        formulario.apellido
-                      }
-                      onChange={
-                        manejarCambio
-                      }
+                      value={formulario.apellido}
+                      onChange={manejarCambio}
                       placeholder="Apellido"
+                      required
                     />
                   </div>
 
                   <div className="admins-field admins-full">
-                    <label>
-                      Correo electrónico *
-                    </label>
+                    <label>Correo electrónico *</label>
 
                     <input
                       type="email"
                       name="email"
-                      value={
-                        formulario.email
-                      }
-                      onChange={
-                        manejarCambio
-                      }
-                      disabled={
-                        modoFormulario ===
-                        "editar"
-                      }
+                      value={formulario.email}
+                      onChange={manejarCambio}
+                      disabled={modoFormulario === "editar"}
                       placeholder="administrador@correo.com"
+                      required
                     />
 
-                    {modoFormulario === "crear" && errorCorreo && (
-                      <small role="alert" style={{ color: "#c62828", fontWeight: 600 }}>
-                        {errorCorreo}
-                      </small>
-                    )}
+                    {modoFormulario === "crear" &&
+                      errorCorreo && (
+                        <small
+                          role="alert"
+                          style={{
+                            color: "#c62828",
+                            fontWeight: 600,
+                          }}
+                        >
+                          {errorCorreo}
+                        </small>
+                      )}
 
-                    {modoFormulario ===
-                      "editar" && (
+                    {modoFormulario === "editar" && (
                       <small>
-                        El correo de autenticación no se modifica desde esta pantalla.
+                        El correo de autenticación no se
+                        modifica desde esta pantalla.
                       </small>
                     )}
                   </div>
                 </div>
               </div>
 
+              {/* LABORATORIO ASIGNADO */}
 
               <div className="admins-form-section">
                 <div className="admins-section-title">
@@ -1492,78 +1324,76 @@ function SuperAdminAdministradores({
                   </div>
 
                   <div>
-                    <h3>
-                      Laboratorio asignado
-                    </h3>
+                    <h3>Laboratorio asignado</h3>
 
                     <p>
-                      El administrador trabajará con la información de este laboratorio.
+                      El administrador trabajará con la información
+                      de este laboratorio.
                     </p>
                   </div>
                 </div>
 
                 <div className="admins-field">
-                  <label>
-                    Laboratorio *
-                  </label>
+                  <label>Laboratorio *</label>
+
+                  {/* NUEVO FILTRO DE LABORATORIOS LIBRES */}
 
                   <select
                     name="laboratorioId"
-                    value={
-                      formulario.laboratorioId
-                    }
-                    onChange={
-                      manejarCambio
-                    }
+                    value={formulario.laboratorioId}
+                    onChange={manejarCambio}
+                    disabled={guardando}
+                    required
                   >
                     <option value="">
-                      Selecciona un laboratorio
+                      {laboratoriosDisponibles.length === 0
+                        ? "No hay laboratorios disponibles"
+                        : "Selecciona un laboratorio"}
                     </option>
 
-                    {laboratorios.map(
-                      (laboratorio) => {
-                        const disponible =
-                          laboratorio.activo ||
-                          laboratorio.id ===
-                            formulario.laboratorioId;
-
-                        return (
-                          <option
-                            key={
-                              laboratorio.id
-                            }
-                            value={
-                              laboratorio.id
-                            }
-                            disabled={
-                              !disponible
-                            }
-                          >
-                            {laboratorio.nombre}
-                            {!laboratorio.activo
-                              ? " (Inactivo)"
-                              : ""}
-                          </option>
-                        );
-                      }
-                    )}
+                    {laboratoriosDisponibles.map((laboratorio) => (
+                      <option
+                        key={laboratorio.id}
+                        value={laboratorio.id}
+                      >
+                        {laboratorio.nombre}
+                        {!laboratorio.activo
+                          ? " (Inactivo)"
+                          : ""}
+                      </option>
+                    ))}
                   </select>
+
+                  {modoFormulario === "crear" &&
+                    laboratoriosDisponibles.length === 0 && (
+                      <small
+                        role="status"
+                        style={{
+                          color: "#b45309",
+                          fontWeight: 600,
+                          marginTop: "8px",
+                          display: "block",
+                        }}
+                      >
+                        Todos los laboratorios activos ya tienen
+                        un administrador asignado. Registra un
+                        nuevo laboratorio para continuar.
+                      </small>
+                    )}
                 </div>
 
                 {formulario.laboratorioId && (
                   <LaboratorioAsignado
-                    laboratorio={
-                      mapaLaboratorios.get(
-                        formulario.laboratorioId
-                      )
-                    }
+                    laboratorio={mapaLaboratorios.get(
+                      formulario.laboratorioId
+                    )}
                   />
                 )}
               </div>
 
+              {/* ACCESO A LA CUENTA */}
 
-              {modoFormulario ===
-                "crear" && (
+              {modoFormulario === "crear" && (
                 <div className="admins-form-section">
                   <div className="admins-section-title">
                     <div className="admins-section-icon green">
@@ -1571,21 +1401,18 @@ function SuperAdminAdministradores({
                     </div>
 
                     <div>
-                      <h3>
-                        Acceso a la cuenta
-                      </h3>
+                      <h3>Acceso a la cuenta</h3>
 
                       <p>
-                        Define las credenciales iniciales del administrador.
+                        Define las credenciales iniciales
+                        del administrador.
                       </p>
                     </div>
                   </div>
 
                   <div className="admins-form-grid">
                     <div className="admins-field">
-                      <label>
-                        Contraseña *
-                      </label>
+                      <label>Contraseña *</label>
 
                       <div className="admins-password">
                         <input
@@ -1595,21 +1422,17 @@ function SuperAdminAdministradores({
                               : "password"
                           }
                           name="password"
-                          value={
-                            formulario.password
-                          }
-                          onChange={
-                            manejarCambio
-                          }
+                          value={formulario.password}
+                          onChange={manejarCambio}
                           placeholder="Contraseña segura"
+                          autoComplete="new-password"
+                          required
                         />
 
                         <button
                           type="button"
                           onClick={() =>
-                            setMostrarPassword(
-                              !mostrarPassword
-                            )
+                            setMostrarPassword(!mostrarPassword)
                           }
                         >
                           {mostrarPassword
@@ -1620,9 +1443,7 @@ function SuperAdminAdministradores({
                     </div>
 
                     <div className="admins-field">
-                      <label>
-                        Confirmar contraseña *
-                      </label>
+                      <label>Confirmar contraseña *</label>
 
                       <div className="admins-password">
                         <input
@@ -1632,13 +1453,11 @@ function SuperAdminAdministradores({
                               : "password"
                           }
                           name="confirmarPassword"
-                          value={
-                            formulario.confirmarPassword
-                          }
-                          onChange={
-                            manejarCambio
-                          }
+                          value={formulario.confirmarPassword}
+                          onChange={manejarCambio}
                           placeholder="Repite la contraseña"
+                          autoComplete="new-password"
+                          required
                         />
 
                         <button
@@ -1657,7 +1476,6 @@ function SuperAdminAdministradores({
                     </div>
                   </div>
 
-
                   <div className="admins-password-rules">
                     <strong>
                       La contraseña debe contener:
@@ -1666,50 +1484,40 @@ function SuperAdminAdministradores({
                     <div>
                       <ReglaPassword
                         correcta={
-                          formulario.password.length >=
-                          8
+                          formulario.password.length >= 8
                         }
                         texto="8 caracteres como mínimo"
                       />
 
                       <ReglaPassword
-                        correcta={
-                          /[A-Z]/.test(
-                            formulario.password
-                          )
-                        }
+                        correcta={/[A-Z]/.test(
+                          formulario.password
+                        )}
                         texto="Una letra mayúscula"
                       />
 
                       <ReglaPassword
-                        correcta={
-                          /[a-z]/.test(
-                            formulario.password
-                          )
-                        }
+                        correcta={/[a-z]/.test(
+                          formulario.password
+                        )}
                         texto="Una letra minúscula"
                       />
 
                       <ReglaPassword
-                        correcta={
-                          /[0-9]/.test(
-                            formulario.password
-                          )
-                        }
+                        correcta={/[0-9]/.test(
+                          formulario.password
+                        )}
                         texto="Un número"
                       />
 
                       <ReglaPassword
-                        correcta={
-                          /[^A-Za-z0-9]/.test(
-                            formulario.password
-                          )
-                        }
+                        correcta={/[^A-Za-z0-9]/.test(
+                          formulario.password
+                        )}
                         texto="Un carácter especial"
                       />
                     </div>
                   </div>
-
 
                   <label className="admins-checkbox">
                     <input
@@ -1718,9 +1526,7 @@ function SuperAdminAdministradores({
                       checked={
                         formulario.requiereVerificacionEmail
                       }
-                      onChange={
-                        manejarCambio
-                      }
+                      onChange={manejarCambio}
                     />
 
                     <span>
@@ -1729,24 +1535,22 @@ function SuperAdminAdministradores({
                       </strong>
 
                       <small>
-                        El usuario deberá verificar su dirección de correo antes de ingresar.
+                        El usuario deberá verificar su dirección
+                        de correo antes de ingresar.
                       </small>
                     </span>
                   </label>
                 </div>
               )}
 
+              {/* BOTONES */}
 
               <div className="admins-form-actions">
                 <button
                   type="button"
                   className="admins-secondary"
-                  onClick={
-                    cerrarFormulario
-                  }
-                  disabled={
-                    guardando
-                  }
+                  onClick={cerrarFormulario}
+                  disabled={guardando}
                 >
                   Cancelar
                 </button>
@@ -1755,42 +1559,40 @@ function SuperAdminAdministradores({
                   type="submit"
                   className="admins-primary"
                   disabled={
-                    guardando
+                    guardando ||
+                    (modoFormulario === "crear" &&
+                      laboratoriosDisponibles.length === 0)
                   }
                 >
                   {guardando
                     ? "Guardando..."
-                    : modoFormulario ===
-                        "crear"
+                    : modoFormulario === "crear"
                       ? "Registrar administrador"
                       : "Guardar cambios"}
                 </button>
               </div>
             </form>
-
           </section>
         </div>
       )}
 
+      {/* =================================================
+          MODAL VER ADMINISTRADOR
+      ================================================= */}
 
       {administradorVer && (
         <div className="admins-modal-overlay">
           <section className="admins-modal admins-small">
-
             <div className="admins-modal-header">
               <div>
-                <h2>
-                  Perfil del administrador
-                </h2>
+                <h2>Perfil del administrador</h2>
               </div>
 
               <button
                 type="button"
                 className="admins-close"
                 onClick={() =>
-                  setAdministradorVer(
-                    null
-                  )
+                  setAdministradorVer(null)
                 }
               >
                 ×
@@ -1799,10 +1601,7 @@ function SuperAdminAdministradores({
 
             <div className="admins-profile">
               <div className="admins-profile-avatar">
-                {(
-                  administradorVer.nombre ||
-                  "A"
-                )
+                {(administradorVer.nombre || "A")
                   .charAt(0)
                   .toUpperCase()}
               </div>
@@ -1812,9 +1611,7 @@ function SuperAdminAdministradores({
                 {administradorVer.apellido}
               </h3>
 
-              <p>
-                {administradorVer.email}
-              </p>
+              <p>{administradorVer.email}</p>
 
               <span
                 className={
@@ -1830,14 +1627,10 @@ function SuperAdminAdministradores({
               </span>
 
               <div className="admins-profile-lab">
-                <span>
-                  🏥
-                </span>
+                <span>🏥</span>
 
                 <div>
-                  <small>
-                    Laboratorio
-                  </small>
+                  <small>Laboratorio</small>
 
                   <strong>
                     {nombreLaboratorio(
@@ -1852,28 +1645,25 @@ function SuperAdminAdministradores({
               type="button"
               className="admins-primary admins-full-button"
               onClick={() =>
-                setAdministradorVer(
-                  null
-                )
+                setAdministradorVer(null)
               }
             >
               Cerrar
             </button>
-
           </section>
         </div>
       )}
 
+      {/* =================================================
+          MODAL DETALLE
+      ================================================= */}
 
       {administradorDetalle && (
         <div className="admins-modal-overlay">
           <section className="admins-modal">
-
             <div className="admins-modal-header">
               <div>
-                <h2>
-                  Detalle del administrador
-                </h2>
+                <h2>Detalle del administrador</h2>
 
                 <p>
                   Información de la cuenta y laboratorio asignado.
@@ -1884,36 +1674,27 @@ function SuperAdminAdministradores({
                 type="button"
                 className="admins-close"
                 onClick={() =>
-                  setAdministradorDetalle(
-                    null
-                  )
+                  setAdministradorDetalle(null)
                 }
               >
                 ×
               </button>
             </div>
 
-
             <div className="admins-detail-grid">
               <Detalle
                 titulo="Nombre"
-                valor={
-                  administradorDetalle.nombre
-                }
+                valor={administradorDetalle.nombre}
               />
 
               <Detalle
                 titulo="Apellido"
-                valor={
-                  administradorDetalle.apellido
-                }
+                valor={administradorDetalle.apellido}
               />
 
               <Detalle
                 titulo="Correo electrónico"
-                valor={
-                  administradorDetalle.email
-                }
+                valor={administradorDetalle.email}
               />
 
               <Detalle
@@ -1927,11 +1708,9 @@ function SuperAdminAdministradores({
 
               <Detalle
                 titulo="Laboratorio"
-                valor={
-                  nombreLaboratorio(
-                    administradorDetalle.laboratorioId
-                  )
-                }
+                valor={nombreLaboratorio(
+                  administradorDetalle.laboratorioId
+                )}
               />
 
               <Detalle
@@ -1945,54 +1724,45 @@ function SuperAdminAdministradores({
 
               <Detalle
                 titulo="Fecha de registro"
-                valor={
-                  formatearFecha(
-                    administradorDetalle.fechaRegistro
-                  )
-                }
+                valor={formatearFecha(
+                  administradorDetalle.fechaRegistro
+                )}
               />
 
               <Detalle
                 titulo="UID"
-                valor={
-                  administradorDetalle.id
-                }
+                valor={administradorDetalle.id}
                 completo
               />
             </div>
 
-
             <IdentidadLaboratorio
-              laboratorio={
-                mapaLaboratorios.get(
-                  administradorDetalle.laboratorioId
-                )
-              }
+              laboratorio={mapaLaboratorios.get(
+                administradorDetalle.laboratorioId
+              )}
             />
-
 
             <div className="admins-modal-footer">
               <button
                 type="button"
                 className="admins-secondary"
                 onClick={() =>
-                  setAdministradorDetalle(
-                    null
-                  )
+                  setAdministradorDetalle(null)
                 }
               >
                 Cerrar
               </button>
             </div>
-
           </section>
         </div>
       )}
-
     </main>
   );
 }
 
+// =====================================================
+// COMPONENTE RESUMEN
+// =====================================================
 
 function Resumen({
   icono,
@@ -2003,29 +1773,22 @@ function Resumen({
 }) {
   return (
     <article className="admins-stat">
-      <div
-        className={`admins-stat-icon ${clase}`}
-      >
+      <div className={`admins-stat-icon ${clase}`}>
         {icono}
       </div>
 
       <div>
-        <span>
-          {titulo}
-        </span>
-
-        <strong>
-          {valor}
-        </strong>
-
-        <small>
-          {texto}
-        </small>
+        <span>{titulo}</span>
+        <strong>{valor}</strong>
+        <small>{texto}</small>
       </div>
     </article>
   );
 }
 
+// =====================================================
+// REGLAS DE CONTRASEÑA
+// =====================================================
 
 function ReglaPassword({
   correcta,
@@ -2039,53 +1802,40 @@ function ReglaPassword({
           : "password-rule"
       }
     >
-      {correcta
-        ? "✓"
-        : "○"}{" "}
-      {texto}
+      {correcta ? "✓" : "○"} {texto}
     </span>
   );
 }
 
+// =====================================================
+// LABORATORIO SELECCIONADO
+// =====================================================
 
 function LaboratorioAsignado({
   laboratorio,
 }) {
-  if (!laboratorio) {
-    return null;
-  }
+  if (!laboratorio) return null;
 
   return (
     <div className="admins-selected-lab">
       <div className="admins-selected-logo">
         {laboratorio.logoUrl ? (
           <img
-            src={
-              laboratorio.logoUrl
-            }
+            src={laboratorio.logoUrl}
             alt="Logo"
-            onError={(
-              evento
-            ) => {
-              evento.currentTarget.style.display =
-                "none";
+            onError={(evento) => {
+              evento.currentTarget.style.display = "none";
             }}
           />
         ) : (
-          <span>
-            🧪
-          </span>
+          <span>🧪</span>
         )}
       </div>
 
       <div>
-        <small>
-          Laboratorio seleccionado
-        </small>
+        <small>Laboratorio seleccionado</small>
 
-        <strong>
-          {laboratorio.nombre}
-        </strong>
+        <strong>{laboratorio.nombre}</strong>
 
         <span>
           {laboratorio.nombreVisible ||
@@ -2097,63 +1847,54 @@ function LaboratorioAsignado({
   );
 }
 
+// =====================================================
+// IDENTIDAD DEL LABORATORIO
+// =====================================================
 
 function IdentidadLaboratorio({
   laboratorio,
 }) {
-  if (!laboratorio) {
-    return null;
-  }
+  if (!laboratorio) return null;
 
   const colorPrimario =
-    /^#[0-9A-Fa-f]{6}$/.test(
-      laboratorio.colorPrimario
-    )
+    /^#[0-9A-Fa-f]{6}$/.test(laboratorio.colorPrimario)
       ? laboratorio.colorPrimario
       : "#2563EB";
 
   const colorSecundario =
-    /^#[0-9A-Fa-f]{6}$/.test(
-      laboratorio.colorSecundario
-    )
+    /^#[0-9A-Fa-f]{6}$/.test(laboratorio.colorSecundario)
       ? laboratorio.colorSecundario
       : "#0EA5E9";
 
   return (
     <section className="admins-identity">
       <div>
-        <h3>
-          Identidad del laboratorio
-        </h3>
+        <h3>Identidad del laboratorio</h3>
 
         <p>
-          Esta apariencia estará disponible para el administrador al ingresar al sistema.
+          Esta apariencia estará disponible para el
+          administrador al ingresar al sistema.
         </p>
       </div>
 
       <div
         className="admins-identity-preview"
         style={{
-          background:
-            `linear-gradient(
-              135deg,
-              ${colorPrimario},
-              ${colorSecundario}
-            )`,
+          background: `linear-gradient(
+            135deg,
+            ${colorPrimario},
+            ${colorSecundario}
+          )`,
         }}
       >
         <div className="admins-identity-logo">
           {laboratorio.logoUrl ? (
             <img
-              src={
-                laboratorio.logoUrl
-              }
+              src={laboratorio.logoUrl}
               alt="Logo"
             />
           ) : (
-            <span>
-              🧪
-            </span>
+            <span>🧪</span>
           )}
         </div>
 
@@ -2163,15 +1904,16 @@ function IdentidadLaboratorio({
               laboratorio.nombre}
           </strong>
 
-          <span>
-            {laboratorio.nombre}
-          </span>
+          <span>{laboratorio.nombre}</span>
         </div>
       </div>
     </section>
   );
 }
 
+// =====================================================
+// DETALLE
+// =====================================================
 
 function Detalle({
   titulo,
@@ -2186,17 +1928,13 @@ function Detalle({
           : "admins-detail-item"
       }
     >
-      <span>
-        {titulo}
-      </span>
+      <span>{titulo}</span>
 
       <strong>
-        {valor ||
-          "No registrado"}
+        {valor || "No registrado"}
       </strong>
     </div>
   );
 }
-
 
 export default SuperAdminAdministradores;
