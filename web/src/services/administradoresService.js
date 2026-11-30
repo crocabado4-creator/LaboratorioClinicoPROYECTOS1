@@ -1,5 +1,3 @@
-import { getFunctions, httpsCallable } from "firebase/functions";
-
 import {
   deleteApp,
   getApp,
@@ -65,17 +63,26 @@ async function validarSuperAdmin() {
     throw new Error("No existe una sesión autenticada.");
   }
 
-  const usuarioRef = doc(db, "usuarios", firebaseUser.uid);
+  const usuarioRef = doc(
+    db,
+    "usuarios",
+    firebaseUser.uid
+  );
+
   const usuarioSnap = await getDoc(usuarioRef);
 
   if (!usuarioSnap.exists()) {
-    throw new Error("El usuario autenticado no existe en el sistema.");
+    throw new Error(
+      "El usuario autenticado no existe en el sistema."
+    );
   }
 
   const datos = usuarioSnap.data();
 
   if (datos.activo !== true) {
-    throw new Error("La cuenta autenticada se encuentra inactiva.");
+    throw new Error(
+      "La cuenta autenticada se encuentra inactiva."
+    );
   }
 
   if (datos.rol !== "super_admin") {
@@ -105,16 +112,26 @@ async function validarLaboratorio(
     throw new Error("Selecciona un laboratorio.");
   }
 
-  const laboratorioRef = doc(db, "laboratorios", laboratorioId);
+  const laboratorioRef = doc(
+    db,
+    "laboratorios",
+    laboratorioId
+  );
+
   const laboratorioSnap = await getDoc(laboratorioRef);
 
   if (!laboratorioSnap.exists()) {
-    throw new Error("El laboratorio seleccionado no existe.");
+    throw new Error(
+      "El laboratorio seleccionado no existe."
+    );
   }
 
   const laboratorio = laboratorioSnap.data();
 
-  if (!permitirInactivo && laboratorio.activo !== true) {
+  if (
+    !permitirInactivo &&
+    laboratorio.activo !== true
+  ) {
     throw new Error(
       "No se puede asignar un administrador a un laboratorio inactivo."
     );
@@ -124,6 +141,59 @@ async function validarLaboratorio(
     id: laboratorioSnap.id,
     ...laboratorio,
   };
+}
+
+// =====================================================
+// NUEVO: VALIDAR LABORATORIO DISPONIBLE
+// =====================================================
+
+async function validarLaboratorioDisponible(
+  laboratorioId,
+  administradorExcluirId = null
+) {
+  const id = limpiarTexto(laboratorioId);
+
+  if (!id) {
+    throw new Error("Selecciona un laboratorio.");
+  }
+
+  // Consultar administradores asignados al laboratorio.
+
+  const consulta = query(
+    collection(db, "usuarios"),
+    where("rol", "==", "administrador"),
+    where("laboratorioId", "==", id)
+  );
+
+  const resultado = await getDocs(consulta);
+
+  const existeAdministrador = resultado.docs.some(
+    (documento) => {
+      // Permitir conservar el laboratorio al editar
+      // al mismo administrador.
+
+      if (
+        administradorExcluirId &&
+        documento.id === administradorExcluirId
+      ) {
+        return false;
+      }
+
+      // Un administrador inactivo también ocupa
+      // el laboratorio.
+
+      return true;
+    }
+  );
+
+  if (existeAdministrador) {
+    throw new Error(
+      "Este laboratorio ya tiene un administrador asignado. " +
+      "Selecciona otro laboratorio disponible."
+    );
+  }
+
+  return true;
 }
 
 // =====================================================
@@ -160,6 +230,7 @@ export async function obtenerAdministradores() {
 
   return administradores.sort((a, b) => {
     const nombreA = `${a.nombre} ${a.apellido}`.trim();
+
     const nombreB = `${b.nombre} ${b.apellido}`.trim();
 
     return nombreA.localeCompare(nombreB, "es");
@@ -206,7 +277,9 @@ export async function crearAdministrador(datos) {
   await validarSuperAdmin();
 
   const nombre = limpiarTexto(datos?.nombre);
+
   const apellido = limpiarTexto(datos?.apellido);
+
   const email = limpiarTexto(datos?.email).toLowerCase();
 
   const password =
@@ -219,7 +292,9 @@ export async function crearAdministrador(datos) {
   const requiereVerificacionEmail =
     datos?.requiereVerificacionEmail === true;
 
+  // ===================================================
   // VALIDACIONES
+  // ===================================================
 
   if (!nombre) {
     throw new Error("Ingresa el nombre.");
@@ -236,20 +311,32 @@ export async function crearAdministrador(datos) {
   const correoValido = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
   if (!correoValido.test(email)) {
-    throw new Error("El correo electrónico no es válido.");
+    throw new Error(
+      "El correo electrónico no es válido."
+    );
   }
 
   if (!passwordSeguro(password)) {
     throw new Error(
-      "La contraseña debe tener al menos 8 caracteres, una mayúscula, una minúscula, un número y un carácter especial."
+      "La contraseña debe tener al menos 8 caracteres, " +
+      "una mayúscula, una minúscula, un número " +
+      "y un carácter especial."
     );
   }
 
+  // ===================================================
   // VALIDAR LABORATORIO
+  // ===================================================
 
   await validarLaboratorio(laboratorioId);
 
+  // NUEVO: Comprobar que no tenga administrador.
+
+  await validarLaboratorioDisponible(laboratorioId);
+
+  // ===================================================
   // VALIDAR CORREO
+  // ===================================================
 
   const consultaEmail = query(
     collection(db, "usuarios"),
@@ -264,8 +351,10 @@ export async function crearAdministrador(datos) {
     );
   }
 
+  // ===================================================
   // CREAR APLICACIÓN SECUNDARIA
-  // EVITA CERRAR LA SESIÓN DEL SUPERADMIN
+  // NO CERRAR SESIÓN DEL SUPERADMIN
+  // ===================================================
 
   const appPrincipal = getApp();
 
@@ -275,7 +364,9 @@ export async function crearAdministrador(datos) {
       .slice(2)}`;
 
   let appSecundaria = null;
+
   let authSecundario = null;
+
   let usuarioCreado = null;
 
   try {
@@ -286,7 +377,9 @@ export async function crearAdministrador(datos) {
 
     authSecundario = getAuth(appSecundaria);
 
-    // CREAR CUENTA EN AUTHENTICATION
+    // =================================================
+    // CREAR CUENTA EN FIREBASE AUTHENTICATION
+    // =================================================
 
     const credencial = await createUserWithEmailAndPassword(
       authSecundario,
@@ -296,13 +389,26 @@ export async function crearAdministrador(datos) {
 
     usuarioCreado = credencial.user;
 
-    // VERIFICACIÓN OPCIONAL
+    // =================================================
+    // VERIFICACIÓN OPCIONAL DEL CORREO
+    // =================================================
 
     if (requiereVerificacionEmail) {
       await sendEmailVerification(usuarioCreado);
     }
 
+    // =================================================
+    // VERIFICAR DISPONIBILIDAD NUEVAMENTE
+    // =================================================
+
+    // Reducir el riesgo de asignar un laboratorio
+    // ocupado mientras se registra la cuenta.
+
+    await validarLaboratorioDisponible(laboratorioId);
+
+    // =================================================
     // REGISTRAR EN FIRESTORE
+    // =================================================
 
     const administradorRef = doc(
       db,
@@ -327,9 +433,10 @@ export async function crearAdministrador(datos) {
       laboratorioId,
       verificacionEnviada: requiereVerificacionEmail,
     };
-
   } catch (error) {
+    // =================================================
     // REVERTIR CUENTA SI FALLÓ EL REGISTRO
+    // =================================================
 
     if (usuarioCreado) {
       try {
@@ -349,7 +456,9 @@ export async function crearAdministrador(datos) {
     }
 
     if (error?.code === "auth/invalid-email") {
-      throw new Error("El correo electrónico no es válido.");
+      throw new Error(
+        "El correo electrónico no es válido."
+      );
     }
 
     if (error?.code === "auth/weak-password") {
@@ -360,7 +469,8 @@ export async function crearAdministrador(datos) {
 
     if (error?.code === "auth/network-request-failed") {
       throw new Error(
-        "No se pudo conectar con Firebase. Verifica tu conexión a Internet."
+        "No se pudo conectar con Firebase. " +
+        "Verifica tu conexión a Internet."
       );
     }
 
@@ -371,8 +481,11 @@ export async function crearAdministrador(datos) {
     }
 
     throw error;
-
   } finally {
+    // =================================================
+    // LIMPIAR APLICACIÓN SECUNDARIA
+    // =================================================
+
     if (authSecundario) {
       try {
         await signOut(authSecundario);
@@ -409,7 +522,9 @@ export async function actualizarAdministrador(
   }
 
   const nombre = limpiarTexto(datos?.nombre);
+
   const apellido = limpiarTexto(datos?.apellido);
+
   const laboratorioId = limpiarTexto(datos?.laboratorioId);
 
   if (!nombre) {
@@ -420,7 +535,9 @@ export async function actualizarAdministrador(
     throw new Error("Ingresa el apellido.");
   }
 
-  await validarLaboratorio(laboratorioId);
+  // ===================================================
+  // CONSULTAR ADMINISTRADOR
+  // ===================================================
 
   const administradorRef = doc(
     db,
@@ -431,7 +548,9 @@ export async function actualizarAdministrador(
   const administradorSnap = await getDoc(administradorRef);
 
   if (!administradorSnap.exists()) {
-    throw new Error("El administrador no existe.");
+    throw new Error(
+      "El administrador no existe."
+    );
   }
 
   if (administradorSnap.data().rol !== "administrador") {
@@ -439,6 +558,38 @@ export async function actualizarAdministrador(
       "La cuenta seleccionada no corresponde a un Administrador."
     );
   }
+
+  // ===================================================
+  // VALIDAR LABORATORIO
+  // ===================================================
+
+  const laboratorioActual =
+    administradorSnap.data().laboratorioId;
+
+  // Permitir conservar un laboratorio inactivo
+  // al editar los datos del mismo administrador,
+  // pero no asignar un laboratorio inactivo nuevo.
+
+  const conservarLaboratorio =
+    laboratorioActual === laboratorioId;
+
+  await validarLaboratorio(
+    laboratorioId,
+    conservarLaboratorio
+  );
+
+  // ===================================================
+  // NUEVO: VERIFICAR DISPONIBILIDAD
+  // ===================================================
+
+  await validarLaboratorioDisponible(
+    laboratorioId,
+    administradorId
+  );
+
+  // ===================================================
+  // ACTUALIZAR DATOS
+  // ===================================================
 
   await updateDoc(administradorRef, {
     nombre,
@@ -479,7 +630,9 @@ export async function cambiarEstadoAdministrador(
   const administradorSnap = await getDoc(administradorRef);
 
   if (!administradorSnap.exists()) {
-    throw new Error("El administrador no existe.");
+    throw new Error(
+      "El administrador no existe."
+    );
   }
 
   const datos = administradorSnap.data();
@@ -492,6 +645,14 @@ export async function cambiarEstadoAdministrador(
 
   if (nuevoEstado === true) {
     await validarLaboratorio(datos.laboratorioId);
+
+    // Verificar que no exista otro administrador
+    // asignado al mismo laboratorio.
+
+    await validarLaboratorioDisponible(
+      datos.laboratorioId,
+      administradorId
+    );
   }
 
   await updateDoc(administradorRef, {
@@ -503,10 +664,12 @@ export async function cambiarEstadoAdministrador(
 
 // =====================================================
 // RESTABLECER CONTRASEÑA
-// SUPERADMIN ESTABLECE UNA NUEVA CONTRASEÑA
 // =====================================================
 
-export async function restablecerPasswordUsuario(usuarioId, nuevaPassword) {
+export async function restablecerPasswordUsuario(
+  usuarioId,
+  nuevaPassword
+) {
   if (!auth.currentUser) {
     throw new Error("Debes iniciar sesión.");
   }
@@ -516,25 +679,33 @@ export async function restablecerPasswordUsuario(usuarioId, nuevaPassword) {
   let respuesta;
 
   try {
-    respuesta = await fetch("https://laboratorioclinicoproyectos1.onrender.com/cambiar-password", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`
-      },
-      body: JSON.stringify({
-        usuarioId,
-        nuevaPassword
-      })
-    });
+    respuesta = await fetch(
+      "https://laboratorioclinicoproyectos1.onrender.com/cambiar-password",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          usuarioId,
+          nuevaPassword,
+        }),
+      }
+    );
   } catch {
-    throw new Error("No se pudo conectar con el backend. Verifica que esté encendido.");
+    throw new Error(
+      "No se pudo conectar con el backend. " +
+      "Verifica que esté encendido."
+    );
   }
 
   const datos = await respuesta.json();
 
   if (!respuesta.ok) {
-    throw new Error(datos.error || "No se pudo cambiar la contraseña.");
+    throw new Error(
+      datos.error || "No se pudo cambiar la contraseña."
+    );
   }
 
   return datos;
