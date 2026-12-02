@@ -1,153 +1,213 @@
-
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-} from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
   listarInformesFinalizados,
   obtenerLaboratorioInforme,
 } from "../services/informeResultadosService";
 
-import {
-  generarPDFResultados,
-} from "../services/pdfResultadosService";
+import { generarPDFResultados } from "../services/pdfResultadosService";
 
 import "./InformesResultados.css";
 
+// =====================================================
+// FUNCIONES AUXILIARES
+// =====================================================
+
 function texto(valor) {
-  return String(valor ?? "").trim();
+  return valor === null || valor === undefined
+    ? ""
+    : String(valor).trim();
 }
 
 function nombrePaciente(paciente) {
-  if (!paciente) {
-    return "Paciente no identificado";
-  }
+  if (!paciente) return "Paciente no identificado";
 
-  const nombreCompleto = texto(
-    paciente.nombreCompleto
-  );
+  const completo = texto(paciente.nombreCompleto);
 
-  if (nombreCompleto) {
-    return nombreCompleto;
-  }
-
-  const nombres = texto(
-    paciente.nombres ?? paciente.nombre
-  );
-
-  const apellidos = texto(
-    paciente.apellidos ?? paciente.apellido
-  );
+  if (completo) return completo;
 
   return (
-    [nombres, apellidos].filter(Boolean).join(" ") ||
-    "Paciente no identificado"
+    [
+      texto(paciente.nombres ?? paciente.nombre),
+      texto(paciente.apellidos ?? paciente.apellido),
+    ]
+      .filter(Boolean)
+      .join(" ") || "Paciente no identificado"
   );
 }
 
 function ciPaciente(paciente) {
   return (
-    texto(paciente?.ci ?? paciente?.carnet) ||
-    "No registrado"
+    texto(
+      paciente?.ci ??
+      paciente?.carnet ??
+      paciente?.numeroDocumento
+    ) || "No registrado"
   );
 }
 
 function fechaVisible(valor) {
-  if (!valor) {
-    return "Sin fecha";
+  if (!valor) return "Sin fecha";
+
+  let fecha;
+
+  if (typeof valor.toDate === "function") {
+    fecha = valor.toDate();
+  } else if (typeof valor.seconds === "number") {
+    fecha = new Date(valor.seconds * 1000);
+  } else {
+    fecha = new Date(valor);
   }
 
-  const fecha =
-    typeof valor.toDate === "function"
-      ? valor.toDate()
-      : typeof valor.seconds === "number"
-      ? new Date(valor.seconds * 1000)
-      : new Date(valor);
+  return Number.isNaN(fecha.getTime())
+    ? "Sin fecha"
+    : fecha.toLocaleString("es-BO");
+}
 
-  if (Number.isNaN(fecha.getTime())) {
-    return "Sin fecha";
+function mostrarValor(valor) {
+  if (
+    valor === null ||
+    valor === undefined ||
+    valor === ""
+  ) {
+    return "-";
   }
 
-  return fecha.toLocaleString("es-BO");
+  if (typeof valor === "object") {
+    return "-";
+  }
+
+  return String(valor);
+}
+
+function mostrarReferencia(parametro) {
+  const referencia = parametro?.rangoReferencia;
+
+  if (
+    referencia === null ||
+    referencia === undefined ||
+    referencia === ""
+  ) {
+    return "No registrada";
+  }
+
+  if (typeof referencia === "object") {
+    return "No registrada";
+  }
+
+  return (
+    String(referencia)
+      .replace(/^Sin referencia general\.\s*/i, "")
+      .replace(/^Catálogo actual:\s*/i, "")
+      .replace(/\s*\(catálogo actual\)\s*$/i, "")
+      .trim() || "No registrada"
+  );
+}
+
+function responsableValidacion(resultado) {
+  return (
+    texto(resultado.validadoPorNombre) ||
+    texto(resultado.nombreBioquimico) ||
+    texto(resultado.bioquimicoNombre) ||
+    (typeof resultado.validadoPor === "string"
+      ? resultado.validadoPor
+      : "") ||
+    "No especificado"
+  );
 }
 
 function mensajeError(error) {
   if (error?.code === "permission-denied") {
-    return (
-      "Firebase rechazó una lectura necesaria. " +
-      "Verifica los permisos de Firestore para " +
-      "este laboratorio y tu rol."
-    );
+    return "No tienes permisos para consultar los informes de este laboratorio.";
   }
 
   return (
     error?.message ||
-    "No se pudieron cargar los informes de resultados."
+    "No se pudieron cargar los informes clínicos."
   );
 }
+
+// =====================================================
+// ESTILOS COMPLEMENTARIOS
+// =====================================================
+
+const tituloSeccion = {
+  color: "#2563EB",
+  fontWeight: 800,
+  fontSize: 15,
+  margin: "22px 0 12px",
+};
+
+const cajaValidacion = {
+  marginTop: 16,
+  padding: 16,
+  borderRadius: 12,
+  backgroundColor: "#DCFCE7",
+  border: "1px solid #BBF7D0",
+};
+
+const datoValidacion = {
+  margin: "6px 0",
+  color: "#334155",
+  fontSize: 13,
+};
+
+// =====================================================
+// COMPONENTE PRINCIPAL
+// =====================================================
 
 export default function InformeResultados({
   usuario,
   onVolver,
 }) {
-  const laboratorioId = texto(
-    usuario?.laboratorioId
-  );
+  const laboratorioId = texto(usuario?.laboratorioId);
 
   const [informes, setInformes] = useState([]);
   const [laboratorio, setLaboratorio] = useState(null);
 
-  const [
-    ordenSeleccionada,
-    setOrdenSeleccionada,
-  ] = useState("");
+  const [informeSeleccionado, setInformeSeleccionado] =
+    useState("");
 
   const [busqueda, setBusqueda] = useState("");
+
   const [cargando, setCargando] = useState(true);
   const [generandoPDF, setGenerandoPDF] = useState(false);
   const [error, setError] = useState("");
 
-  const cargar = useCallback(async () => {
-    if (!laboratorioId) {
-      setError(
-        "No se identificó el laboratorio del usuario."
-      );
+  // ===================================================
+  // CARGAR INFORMES
+  // ===================================================
 
+  const cargar = useCallback(async () => {
+    setCargando(true);
+    setError("");
+
+    if (!laboratorioId) {
       setInformes([]);
+      setError("No se identificó el laboratorio del usuario.");
       setCargando(false);
       return;
     }
 
-    setCargando(true);
-    setError("");
-
     try {
-      const [lista, datosLaboratorio] =
-        await Promise.all([
-          listarInformesFinalizados(laboratorioId),
-          obtenerLaboratorioInforme(laboratorioId),
-        ]);
+      const [lista, datosLaboratorio] = await Promise.all([
+        listarInformesFinalizados(laboratorioId),
+        obtenerLaboratorioInforme(laboratorioId),
+      ]);
 
       setInformes(lista);
       setLaboratorio(datosLaboratorio);
 
-      setOrdenSeleccionada((actual) =>
-        lista.some(
+      setInformeSeleccionado((actual) => {
+        const existe = lista.some(
           (informe) => informe.ordenId === actual
-        )
-          ? actual
-          : ""
-      );
-    } catch (e) {
-      console.error(
-        "Error al cargar informes:",
-        e
-      );
+        );
 
-      setError(mensajeError(e));
+        return existe ? actual : "";
+      });
+    } catch (errorCarga) {
+      console.error("Error al cargar informes:", errorCarga);
+      setError(mensajeError(errorCarga));
       setInformes([]);
     } finally {
       setCargando(false);
@@ -155,73 +215,88 @@ export default function InformeResultados({
   }, [laboratorioId]);
 
   useEffect(() => {
-    cargar();
+    void cargar();
   }, [cargar]);
 
-  const filtrados = useMemo(() => {
-    const termino = texto(busqueda)
-      .toLocaleLowerCase("es");
+  // ===================================================
+  // BUSCAR INFORMES
+  // ===================================================
 
-    if (!termino) {
-      return informes;
-    }
+  const informesFiltrados = useMemo(() => {
+    const termino = texto(busqueda).toLowerCase();
+
+    if (!termino) return informes;
 
     return informes.filter((informe) => {
       const contenido = [
         nombrePaciente(informe.paciente),
         ciPaciente(informe.paciente),
-        texto(informe.ordenId),
-        ...(informe.resultados ?? []).map(
-          (resultado) =>
-            texto(resultado.analisisNombre)
-        ),
+        ...(informe.resultados || []).flatMap((resultado) => [
+          resultado.analisisNombre,
+          ...(resultado.parametros || []).flatMap(
+            (parametro) => [
+              parametro.nombreParametro,
+              parametro.valor,
+              parametro.unidad,
+              parametro.rangoReferencia,
+            ]
+          ),
+        ]),
       ]
+        .map(texto)
         .join(" ")
-        .toLocaleLowerCase("es");
+        .toLowerCase();
 
       return contenido.includes(termino);
     });
   }, [informes, busqueda]);
 
+  // ===================================================
+  // INFORME SELECCIONADO
+  // ===================================================
+
   const seleccionado =
     informes.find(
       (informe) =>
-        informe.ordenId === ordenSeleccionada
-    ) ?? null;
+        informe.ordenId === informeSeleccionado
+    ) || null;
 
   const totalAnalisis = informes.reduce(
-    (suma, informe) =>
-      suma + (informe.resultados?.length ?? 0),
+    (total, informe) =>
+      total + (informe.resultados?.length || 0),
     0
   );
 
-  const descargarPDF = async () => {
-    if (!seleccionado || generandoPDF) {
-      return;
-    }
+  // ===================================================
+  // GENERAR PDF
+  // ===================================================
 
-    setError("");
+  const descargarPDF = async () => {
+    if (!seleccionado || generandoPDF) return;
+
     setGenerandoPDF(true);
+    setError("");
 
     try {
       await generarPDFResultados({
         laboratorio,
         informe: seleccionado,
       });
-    } catch (e) {
-      console.error(
-        "Error al generar PDF:",
-        e
-      );
+    } catch (errorPDF) {
+      console.error("Error generando PDF:", errorPDF);
 
       setError(
-        e?.message ||
-        "No se pudo generar el PDF."
+        errorPDF?.message ||
+          "No se pudo generar el PDF."
       );
     } finally {
       setGenerandoPDF(false);
     }
   };
+
+  // ===================================================
+  // INTERFAZ
+  // ===================================================
 
   return (
     <main className="ir-page">
@@ -236,8 +311,9 @@ export default function InformeResultados({
           <h1>Informe de resultados</h1>
 
           <p>
-            Consulta informes finalizados y genera
-            el PDF para su entrega al paciente.
+            Consulta informes clínicos validados,
+            revisa los resultados por parámetros
+            y descarga los informes.
           </p>
         </div>
 
@@ -245,20 +321,18 @@ export default function InformeResultados({
           <button
             type="button"
             className="ir-btn ir-btn-secondary"
-            onClick={cargar}
+            onClick={() => void cargar()}
             disabled={cargando}
           >
-            {cargando
-              ? "Actualizando..."
-              : "Actualizar"}
+            {cargando ? "Actualizando..." : "Actualizar"}
           </button>
 
           <button
             type="button"
             className="ir-btn ir-btn-secondary"
-            onClick={onVolver}
+            onClick={() => onVolver?.()}
           >
-            Volver
+            ← Volver
           </button>
         </div>
       </header>
@@ -271,14 +345,11 @@ export default function InformeResultados({
         </div>
       )}
 
-      {/* INDICADORES */}
+      {/* ESTADÍSTICAS */}
 
-      <section
-        className="ir-summary"
-        aria-label="Resumen de informes"
-      >
+      <section className="ir-summary">
         <div className="ir-summary-card">
-          <span>Órdenes finalizadas</span>
+          <span>Informes finalizados</span>
           <strong>{informes.length}</strong>
         </div>
 
@@ -288,160 +359,142 @@ export default function InformeResultados({
         </div>
       </section>
 
-      {/* BUSCADOR */}
+      {/* BÚSQUEDA */}
 
       <section className="ir-panel ir-filters">
-        <label htmlFor="ir-buscar-informe">
+        <label htmlFor="buscar-informe">
           Buscar informe
         </label>
 
         <div className="ir-filter-row">
           <input
-            id="ir-buscar-informe"
+            id="buscar-informe"
             type="search"
             value={busqueda}
-            onChange={(e) =>
-              setBusqueda(e.target.value)
-            }
-            placeholder="Nombre, CI, orden o análisis"
+            onChange={(e) => setBusqueda(e.target.value)}
+            placeholder="Paciente, CI, análisis o parámetro"
           />
 
           <span className="ir-counter">
-            {filtrados.length} informe(s)
+            {informesFiltrados.length} informes
           </span>
         </div>
       </section>
 
-      {/* RESULTADOS */}
+      {/* CONTENIDO */}
 
       {cargando ? (
-        <div
-          className="ir-panel ir-empty"
-          role="status"
-        >
+        <div className="ir-panel ir-empty">
           Cargando informes clínicos...
         </div>
-      ) : error ? null : filtrados.length === 0 ? (
+      ) : informesFiltrados.length === 0 ? (
         <div className="ir-panel ir-empty">
           {informes.length === 0
-            ? "No hay informes finalizados disponibles para este laboratorio."
+            ? "No existen informes finalizados."
             : "No se encontraron informes con esa búsqueda."}
         </div>
       ) : (
         <section className="ir-layout">
-          {/* LISTADO DE INFORMES */}
+          {/* LISTA DE INFORMES */}
 
-          <div
-            className="ir-list"
-            aria-label="Informes disponibles"
-          >
-            {filtrados.map((informe) => (
-              <article
-                className={
-                  "ir-panel ir-list-card " +
-                  (ordenSeleccionada ===
-                  informe.ordenId
-                    ? "ir-selected"
-                    : "")
-                }
-                key={informe.ordenId}
-              >
-                <div className="ir-card-top">
-                  <h2>
-                    {nombrePaciente(
-                      informe.paciente
-                    )}
-                  </h2>
+          <div className="ir-list">
+            {informesFiltrados.map((informe) => {
+              const activo =
+                informeSeleccionado === informe.ordenId;
 
-                  <span className="ir-status">
-                    Finalizado
-                  </span>
-                </div>
-
-                <p>
-                  <strong>CI:</strong>{" "}
-                  {ciPaciente(informe.paciente)}
-                </p>
-
-                <p>
-                  <strong>Orden:</strong>{" "}
-                  {informe.ordenId}
-                </p>
-
-                <p>
-                  <strong>Análisis:</strong>{" "}
-                  {informe.resultados?.length ?? 0}
-                </p>
-
-                <p className="ir-muted">
-                  {fechaVisible(
-                    informe.fechaValidacion
-                  )}
-                </p>
-
-                <button
-                  type="button"
-                  className="ir-btn ir-btn-primary"
-                  onClick={() =>
-                    setOrdenSeleccionada(
-                      informe.ordenId
-                    )
-                  }
-                  aria-pressed={
-                    ordenSeleccionada ===
-                    informe.ordenId
+              return (
+                <article
+                  key={informe.ordenId}
+                  className={
+                    "ir-panel ir-list-card " +
+                    (activo ? "ir-selected" : "")
                   }
                 >
-                  Ver informe
-                </button>
-              </article>
-            ))}
+                  <div className="ir-card-top">
+                    <h2>Informe clínico</h2>
+
+                    <span className="ir-status">
+                      Validado
+                    </span>
+                  </div>
+
+                  <p>
+                    <strong>
+                      {nombrePaciente(informe.paciente)}
+                    </strong>
+                  </p>
+
+                  <p>
+                    <strong>CI:</strong>{" "}
+                    {ciPaciente(informe.paciente)}
+                  </p>
+
+                  <p>
+                    <strong>Análisis:</strong>{" "}
+                    {(informe.resultados || [])
+                      .map((r) => r.analisisNombre)
+                      .join(", ")}
+                  </p>
+
+                  <p className="ir-muted">
+                    {fechaVisible(informe.fechaValidacion)}
+                  </p>
+
+                  <button
+                    type="button"
+                    className="ir-btn ir-btn-primary"
+                    onClick={() =>
+                      setInformeSeleccionado(informe.ordenId)
+                    }
+                  >
+                    Ver informe
+                  </button>
+                </article>
+              );
+            })}
           </div>
 
-          {/* DETALLE DEL INFORME */}
+          {/* DETALLE */}
 
           <div className="ir-panel ir-detail">
             {!seleccionado ? (
               <div className="ir-empty">
-                Selecciona una orden para consultar
-                su informe clínico.
+                Selecciona un informe para consultar
+                los resultados del paciente.
               </div>
             ) : (
               <>
                 <div className="ir-detail-header">
                   <div>
                     <div className="ir-eyebrow">
-                      INFORME CLÍNICO
+                      INFORME DE LABORATORIO
                     </div>
 
-                    <h2>
-                      {nombrePaciente(
-                        seleccionado.paciente
-                      )}
-                    </h2>
-
-                    <p className="ir-muted">
-                      Orden: {seleccionado.ordenId}
-                    </p>
+                    <h2>Informe de resultados</h2>
                   </div>
 
                   <button
                     type="button"
                     className="ir-btn ir-btn-primary"
-                    onClick={descargarPDF}
+                    onClick={() => void descargarPDF()}
                     disabled={generandoPDF}
                   >
                     {generandoPDF
                       ? "Generando..."
-                      : "Generar PDF"}
+                      : "Descargar PDF"}
                   </button>
                 </div>
 
-                {/* DATOS CLÍNICOS */}
+                {/* DATOS DEL PACIENTE */}
+
+                <h3 style={tituloSeccion}>
+                  INFORMACIÓN DEL PACIENTE
+                </h3>
 
                 <div className="ir-patient-grid">
                   <div>
-                    <span>Paciente</span>
+                    <span>PACIENTE</span>
+
                     <strong>
                       {nombrePaciente(
                         seleccionado.paciente
@@ -450,21 +503,15 @@ export default function InformeResultados({
                   </div>
 
                   <div>
-                    <span>
-                      Documento de identidad
-                    </span>
+                    <span>DOCUMENTO DE IDENTIDAD</span>
 
                     <strong>
-                      {ciPaciente(
-                        seleccionado.paciente
-                      )}
+                      {ciPaciente(seleccionado.paciente)}
                     </strong>
                   </div>
 
                   <div>
-                    <span>
-                      Fecha de validación
-                    </span>
+                    <span>FECHA DE VALIDACIÓN</span>
 
                     <strong>
                       {fechaVisible(
@@ -474,30 +521,33 @@ export default function InformeResultados({
                   </div>
 
                   <div>
-                    <span>Laboratorio</span>
+                    <span>LABORATORIO</span>
 
                     <strong>
-                      {texto(
-                        laboratorio?.nombre ??
-                        laboratorio?.nombreLaboratorio
-                      ) || "Laboratorio clínico"}
+                      {texto(laboratorio?.nombreVisible) ||
+                        texto(laboratorio?.nombre) ||
+                        "Laboratorio clínico"}
                     </strong>
                   </div>
                 </div>
 
-                {/* ANÁLISIS */}
+                {/* RESULTADOS */}
 
-                {(seleccionado.resultados ?? []).map(
-                  (resultado) => (
+                <h3 style={tituloSeccion}>
+                  RESULTADOS CLÍNICOS
+                </h3>
+
+                {(seleccionado.resultados || []).map(
+                  (resultado, indice) => (
                     <section
+                      key={resultado.id || indice}
                       className="ir-result"
-                      key={resultado.id}
                     >
                       <div className="ir-result-header">
                         <h3>
-                          {texto(
-                            resultado.analisisNombre
-                          ) || "Análisis clínico"}
+                          {indice + 1}.{" "}
+                          {resultado.analisisNombre ||
+                            "Análisis clínico"}
                         </h3>
 
                         <span className="ir-status">
@@ -505,68 +555,113 @@ export default function InformeResultados({
                         </span>
                       </div>
 
+                      <h4 style={tituloSeccion}>
+                        VALORES POR PARÁMETROS
+                      </h4>
+
                       <div className="ir-table-scroll">
                         <table className="ir-table">
                           <thead>
                             <tr>
-                              <th>Parámetro</th>
-                              <th>Resultado</th>
-                              <th>Unidad</th>
-                              <th>Referencia</th>
-                              <th>Observación</th>
+                              <th>PARÁMETRO</th>
+                              <th>RESULTADO</th>
+                              <th>UNIDAD</th>
+                              <th>REFERENCIA</th>
+                              <th>OBSERVACIÓN</th>
                             </tr>
                           </thead>
 
                           <tbody>
-                            {(resultado.parametros ?? [])
-                              .map((parametro, indice) => (
-                                <tr
-                                  key={
-                                    resultado.id +
-                                    "-" +
-                                    (parametro.parametroId ??
-                                    indice)
-                                  }
-                                >
-                                  <td>
-                                    {parametro.nombreParametro}
-                                  </td>
+                            {(resultado.parametros || []).length >
+                            0 ? (
+                              resultado.parametros.map(
+                                (parametro, posicion) => (
+                                  <tr
+                                    key={
+                                      parametro.parametroId ||
+                                      posicion
+                                    }
+                                  >
+                                    <td>
+                                      {mostrarValor(
+                                        parametro.nombreParametro
+                                      )}
+                                    </td>
 
-                                  <td>
-                                    <strong>
-                                      {parametro.valor}
-                                    </strong>
-                                  </td>
+                                    <td>
+                                      <strong>
+                                        {mostrarValor(
+                                          parametro.valor
+                                        )}
+                                      </strong>
+                                    </td>
 
-                                  <td>
-                                    {parametro.unidad}
-                                  </td>
+                                    <td>
+                                      {mostrarValor(
+                                        parametro.unidad
+                                      )}
+                                    </td>
 
-                                  <td>
-                                    {parametro.rangoReferencia}
-                                  </td>
+                                    <td>
+                                      {mostrarReferencia(
+                                        parametro
+                                      )}
+                                    </td>
 
-                                  <td>
-                                    {parametro.observacion ||
-                                      "-"}
-                                  </td>
-                                </tr>
-                              ))}
+                                    <td>
+                                      {mostrarValor(
+                                        parametro.observacion
+                                      )}
+                                    </td>
+                                  </tr>
+                                )
+                              )
+                            ) : (
+                              <tr>
+                                <td colSpan={5}>
+                                  No hay parámetros registrados.
+                                </td>
+                              </tr>
+                            )}
                           </tbody>
                         </table>
                       </div>
 
-                      <p className="ir-muted ir-result-footer">
-                        Validado por:{" "}
-                        {texto(
-                          resultado.validadoPorNombre ??
-                          resultado.validadoPor
-                        ) || "No especificado"}
-                        {" · "}
-                        {fechaVisible(
-                          resultado.fechaValidacion
+                      {/* VALIDACIÓN */}
+
+                      <div style={cajaValidacion}>
+                        <h4
+                          style={{
+                            margin: "0 0 12px",
+                            color: "#15803D",
+                          }}
+                        >
+                          RESULTADO VALIDADO
+                        </h4>
+
+                        <p style={datoValidacion}>
+                          <strong>Estado:</strong> Validado
+                        </p>
+
+                        <p style={datoValidacion}>
+                          <strong>Validado por:</strong>{" "}
+                          {responsableValidacion(resultado)}
+                        </p>
+
+                        <p style={datoValidacion}>
+                          <strong>Fecha:</strong>{" "}
+                          {fechaVisible(
+                            resultado.fechaValidacion
+                          )}
+                        </p>
+
+                        {texto(resultado.observaciones) && (
+                          <p style={datoValidacion}>
+                            <strong>Observaciones:</strong>{" "}
+                            {texto(resultado.observaciones)}
+                          </p>
                         )}
-                      </p>
+                      </div>
                     </section>
                   )
                 )}
