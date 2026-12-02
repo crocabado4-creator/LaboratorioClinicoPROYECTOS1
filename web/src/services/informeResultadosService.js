@@ -1,4 +1,3 @@
-
 import {
   collection,
   doc,
@@ -7,463 +6,410 @@ import {
   query,
   where,
 } from "firebase/firestore";
-
 import { db } from "../firebase/firebase";
 
-function limpiarTexto(valor) {
-  return String(valor ?? "").trim();
+function texto(v) {
+  return v === null || v === undefined ? "" : String(v).trim();
 }
 
-function estaFinalizado(resultado) {
-  const estado = limpiarTexto(
-    resultado?.estado
-  ).toLowerCase();
+function normalizar(v) {
+  return texto(v).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+}
 
-  return (
-    resultado?.validado === true ||
-    ["validado", "finalizado"].includes(estado)
+function tieneValor(v) {
+  if (v === null || v === undefined || typeof v === "boolean" || typeof v === "object") {
+    return false;
+  }
+  return ![
+    "", "-", "—", "null", "undefined", "n/a", "sin rango",
+    "sin referencia", "no registrada", "no registrado", "no configurado",
+  ].includes(normalizar(v));
+}
+
+function primero(...valores) {
+  return texto(valores.find(tieneValor));
+}
+
+function normalizarRango(r) {
+  if (r === null || r === undefined) return "";
+  if (typeof r !== "object") return tieneValor(r) ? texto(r) : "";
+  if (Array.isArray(r)) return "";
+
+  const min = [
+    r.minimo, r.min, r.valorMinimo, r.rangoMinimo,
+    r.limiteInferior, r.desde, r.referenciaMinima,
+  ].find(tieneValor);
+  const max = [
+    r.maximo, r.max, r.valorMaximo, r.rangoMaximo,
+    r.limiteSuperior, r.hasta, r.referenciaMaxima,
+  ].find(tieneValor);
+  const descripcion = primero(
+    r.textoReferencia, r.valorReferencia, r.texto,
+    r.referencia, r.valorNormal, r.resultadoEsperado
   );
+  const tipo = normalizar(r.tipo ?? r.tipoRango);
+  if (["texto", "textual", "cualitativo"].includes(tipo) && descripcion) {
+    return descripcion;
+  }
+  if (tieneValor(min) && tieneValor(max)) return `${min} - ${max}`;
+  if (tieneValor(min)) return `≥ ${min}`;
+  if (tieneValor(max)) return `≤ ${max}`;
+  return descripcion;
 }
 
-function normalizarRango(valor) {
-  if (
-    valor === null ||
-    valor === undefined ||
-    valor === ""
-  ) {
-    return "-";
-  }
-
-  if (
-    typeof valor === "string" ||
-    typeof valor === "number"
-  ) {
-    return String(valor);
-  }
-
-  if (typeof valor === "object") {
-    const texto =
-      valor.texto ??
-      valor.descripcion ??
-      valor.referencia;
-
-    if (
-      texto !== undefined &&
-      texto !== null &&
-      texto !== ""
-    ) {
-      return String(texto);
-    }
-
-    const minimo =
-      valor.min ??
-      valor.minimo ??
-      valor.desde ??
-      valor.valorMinimo;
-
-    const maximo =
-      valor.max ??
-      valor.maximo ??
-      valor.hasta ??
-      valor.valorMaximo;
-
-    if (
-      minimo !== undefined ||
-      maximo !== undefined
-    ) {
-      return `${minimo ?? "-"} - ${maximo ?? "-"}`;
+function referenciaDe(...fuentes) {
+  for (const fuente of fuentes) {
+    if (fuente === null || fuente === undefined) continue;
+    const candidatos = typeof fuente === "object"
+      ? [
+          fuente.rangoReferencia, fuente.rangosReferencia,
+          fuente.valoresReferencia, fuente.valorReferencia,
+          fuente.referencia, fuente.rango, fuente.rangoReferencial,
+          fuente.intervaloReferencia, fuente.valorNormal, fuente,
+        ]
+      : [fuente];
+    for (const candidato of candidatos) {
+      const valor = normalizarRango(candidato);
+      if (valor) return valor;
     }
   }
-
-  return "-";
+  return "";
 }
 
-function fechaMilisegundos(valor) {
-  if (!valor) return 0;
-
-  if (typeof valor.toMillis === "function") {
-    return valor.toMillis();
-  }
-
-  if (typeof valor.toDate === "function") {
-    return valor.toDate().getTime();
-  }
-
-  if (typeof valor.seconds === "number") {
-    return valor.seconds * 1000;
-  }
-
-  const fecha = new Date(valor);
-
-  return Number.isNaN(fecha.getTime())
-    ? 0
-    : fecha.getTime();
+function unidadNormalizada(v) {
+  return normalizar(v).replace(/\s+/g, "").replace(/^gr\//, "g/").replace(/μ/g, "µ");
 }
 
-// Registra información de diagnóstico
-// únicamente durante el desarrollo.
-
-async function leerConDiagnostico(
-  descripcion,
-  operacion
-) {
-  try {
-    const resultado = await operacion();
-
-    if (import.meta.env.DEV) {
-      console.info(
-        `[FIRESTORE OK] ${descripcion}`
-      );
-    }
-
-    return resultado;
-  } catch (error) {
-    if (import.meta.env.DEV) {
-      console.error(
-        `[FIRESTORE ERROR] ${descripcion}`,
-        error?.code,
-        error?.message
-      );
-    }
-
-    throw error;
-  }
+function unidadesCompatibles(a, b) {
+  if (!tieneValor(a) || !tieneValor(b)) return true;
+  return unidadNormalizada(a) === unidadNormalizada(b);
 }
 
-// Consulta un documento relacionado.
-// La verificación de laboratorio complementa
-// las reglas de seguridad de Firestore.
+function fechaMS(v) {
+  if (!v) return 0;
+  if (typeof v.toMillis === "function") return v.toMillis();
+  if (typeof v.toDate === "function") return v.toDate().getTime();
+  if (typeof v.seconds === "number") return v.seconds * 1000;
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? 0 : d.getTime();
+}
 
-async function obtenerDocumento(
-  coleccionNombre,
-  id,
-  laboratorioId
-) {
-  const idLimpio = limpiarTexto(id);
+function finalizado(r) {
+  return r.validado === true || ["validado", "finalizado"].includes(normalizar(r.estado));
+}
 
-  if (!idLimpio) {
+async function leerDocumento(coleccion, id, laboratorioId) {
+  if (!texto(id)) return null;
+  const snap = await getDoc(doc(db, coleccion, texto(id)));
+  if (!snap.exists()) return null;
+  const datos = snap.data();
+  if (datos.laboratorioId && texto(datos.laboratorioId) !== texto(laboratorioId)) {
     return null;
   }
+  return { ...datos, id: snap.id };
+}
 
-  const snapshot = await leerConDiagnostico(
-    `${coleccionNombre}/${idLimpio}`,
-    () =>
-      getDoc(
-        doc(
-          db,
-          coleccionNombre,
-          idLimpio
-        )
-      )
+async function leerCatalogo(laboratorioId) {
+  const snap = await getDocs(
+    query(collection(db, "analisis"), where("laboratorioId", "==", laboratorioId))
   );
-
-  if (!snapshot.exists()) {
-    return null;
-  }
-
-  const datos = snapshot.data();
-
-  if (
-    datos.laboratorioId &&
-    limpiarTexto(datos.laboratorioId) !==
-      limpiarTexto(laboratorioId)
-  ) {
-    return null;
-  }
-
-  return {
-    id: snapshot.id,
-    ...datos,
-  };
+  return snap.docs.map(d => ({ ...d.data(), id: d.id }));
 }
 
-// Obtiene los parámetros del resultado.
+function buscarAnalisis(resultado, catalogo) {
+  const id = primero(
+    resultado.analisisId, resultado.idAnalisis,
+    resultado.analisis?.analisisId, resultado.analisis?.id
+  );
+  if (id) {
+    return catalogo.find(a => texto(a.id) === id || texto(a.analisisId) === id) || null;
+  }
+  const nombre = normalizar(
+    primero(resultado.analisisNombre, resultado.nombreAnalisis, resultado.analisis?.nombre)
+  );
+  if (!nombre) return null;
+  const encontrados = catalogo.filter(
+    a => normalizar(a.nombre ?? a.nombreAnalisis) === nombre
+  );
+  return encontrados.length === 1 ? encontrados[0] : null;
+}
 
-async function obtenerValores(resultadoId) {
-  const idLimpio = limpiarTexto(resultadoId);
+function arregloDatos(v) {
+  if (Array.isArray(v)) return v.filter(x => x && typeof x === "object");
+  if (v && typeof v === "object") {
+    return Object.entries(v).map(([id, datos]) =>
+      datos && typeof datos === "object"
+        ? { ...datos, parametroId: primero(datos.parametroId, datos.id, id) }
+        : { parametroId: id, valor: datos }
+    );
+  }
+  return [];
+}
 
-  if (!idLimpio) {
+async function parametrosConfigurados(analisis, laboratorioId) {
+  if (!analisis?.id || texto(analisis.laboratorioId) !== texto(laboratorioId)) {
     return [];
   }
 
-  const snapshot = await leerConDiagnostico(
-    `resultados/${idLimpio}/valores`,
-    () =>
-      getDocs(
-        collection(
-          db,
-          "resultados",
-          idLimpio,
-          "valores"
-        )
-      )
-  );
-
-  return snapshot.docs.map((documento) => {
-    const datos = documento.data();
-
-    return {
-      id: documento.id,
-
-      parametroId:
-        limpiarTexto(datos.parametroId) ||
-        documento.id,
-
-      nombreParametro:
-        limpiarTexto(datos.nombreParametro) ||
-        limpiarTexto(datos.nombre) ||
-        limpiarTexto(datos.parametro) ||
-        "Parámetro",
-
-      valor:
-        limpiarTexto(
-          datos.valor ??
-          datos.resultado ??
-          datos.valorObtenido
-        ) || "-",
-
-      unidad:
-        limpiarTexto(datos.unidad) || "-",
-
-      rangoReferencia:
-        normalizarRango(
-          datos.rangoReferencia ??
-          datos.rango ??
-          datos.valoresReferencia
-        ),
-
-      observacion:
-        limpiarTexto(datos.observacion) ||
-        limpiarTexto(datos.observaciones),
-    };
+  const mapa = new Map();
+  arregloDatos(analisis.parametros).forEach((p, i) => {
+    const id = primero(p.parametroId, p.idParametro, p.id, p.nombre, p.nombreParametro) || `interno-${i}`;
+    mapa.set(id, { ...p, parametroId: id });
   });
+
+  try {
+    const snap = await getDocs(collection(db, "analisis", analisis.id, "parametros"));
+    snap.docs.forEach(d => {
+      const datos = d.data();
+      if (datos.laboratorioId && texto(datos.laboratorioId) !== laboratorioId) return;
+      const id = primero(datos.parametroId, datos.idParametro, d.id);
+      const anterior = mapa.get(id) || {};
+      const combinado = { ...anterior, ...datos, id: d.id, parametroId: id };
+      const referenciaAnterior = referenciaDe(anterior);
+      if (!referenciaDe(datos) && referenciaAnterior) {
+        combinado.rangoReferencia = referenciaAnterior;
+      }
+      mapa.set(id, combinado);
+    });
+  } catch (e) {
+    console.warn("No se pudieron leer los parámetros del catálogo:", e?.message);
+  }
+
+  return [...mapa.values()];
 }
 
-function parametroGeneral(resultado) {
+function buscarParametro(p, configurados) {
+  const id = primero(p.parametroId, p.idParametro, p.id);
+  if (id && id !== "resultado-general") {
+    const exacto = configurados.find(c =>
+      [c.parametroId, c.idParametro, c.id].some(x => texto(x) === id)
+    );
+    if (exacto) return exacto;
+  }
+
+  const nombre = normalizar(primero(p.nombreParametro, p.nombre, p.parametro));
+  if (!nombre || nombre === "parametro") return null;
+  const coinciden = configurados.filter(c =>
+    normalizar(primero(c.nombre, c.nombreParametro, c.parametro)) === nombre
+  );
+  return coinciden.length === 1 ? coinciden[0] : null;
+}
+
+function normalizarParametro(p) {
   return {
-    parametroId: "resultado-general",
-
-    nombreParametro:
-      limpiarTexto(resultado.analisisNombre) ||
-      "Resultado general",
-
-    valor:
-      limpiarTexto(resultado.valorResultado) ||
-      "-",
-
-    unidad:
-      limpiarTexto(resultado.unidad) ||
-      "-",
-
-    rangoReferencia: "-",
-
-    observacion:
-      limpiarTexto(resultado.observaciones),
+    ...p,
+    parametroId: primero(p.parametroId, p.idParametro, p.id),
+    nombreParametro: primero(p.nombreParametro, p.nombre, p.parametro) || "Parámetro",
+    valor: primero(p.valor, p.resultado, p.valorResultado, p.valorObtenido) || "-",
+    unidad: primero(p.unidad) || "-",
+    rangoReferencia: referenciaDe(p),
+    observacion: primero(p.observacion, p.observaciones),
   };
 }
 
-// Información institucional para el informe.
-
-export async function obtenerLaboratorioInforme(
-  laboratorioId
-) {
-  const idLaboratorio =
-    limpiarTexto(laboratorioId);
-
-  if (!idLaboratorio) {
-    return null;
+function completarReferencia(parametro, configurado) {
+  const guardada = referenciaDe(parametro);
+  if (guardada) {
+    return { ...parametro, rangoReferencia: guardada };
   }
 
-  const snapshot = await leerConDiagnostico(
-    `laboratorios/${idLaboratorio}`,
-    () =>
-      getDoc(
-        doc(
-          db,
-          "laboratorios",
-          idLaboratorio
-        )
-      )
-  );
+  if (!configurado) {
+    return { ...parametro, rangoReferencia: "No registrada" };
+  }
 
-  return snapshot.exists()
-    ? {
-        id: snapshot.id,
-        ...snapshot.data(),
-      }
-    : null;
+  const actual = referenciaDe(configurado);
+  if (!actual) {
+    return { ...parametro, rangoReferencia: "No registrada" };
+  }
+
+  if (!unidadesCompatibles(parametro.unidad, configurado.unidad)) {
+    return {
+      ...parametro,
+      rangoReferencia: "No registrada (unidad incompatible)",
+    };
+  }
+
+  return {
+    ...parametro,
+    unidad: tieneValor(parametro.unidad)
+      ? parametro.unidad
+      : primero(configurado.unidad) || "-",
+    rangoReferencia: actual,
+  };
 }
 
-// Lista los informes correspondientes
-// a resultados clínicos finalizados.
+async function valoresDelResultado(resultado) {
+  const internos = [
+    resultado.valores, resultado.parametros,
+    resultado.valoresParametros, resultado.resultadosParametros,
+  ].flatMap(arregloDatos);
 
-export async function listarInformesFinalizados(
-  laboratorioId
-) {
-  const idLaboratorio =
-    limpiarTexto(laboratorioId);
+  const snap = await getDocs(
+    collection(db, "resultados", resultado.id, "valores")
+  );
+  const externos = snap.docs.map(d => ({ ...d.data(), id: d.id }));
+  const mapa = new Map();
 
-  if (!idLaboratorio) {
-    throw new Error(
-      "No se identificó el laboratorio."
-    );
+  [...internos, ...externos].forEach((datos, indice) => {
+    if (![datos.valor, datos.resultado, datos.valorResultado, datos.valorObtenido].some(tieneValor)) {
+      return;
+    }
+    const p = normalizarParametro(datos);
+    const clave = p.parametroId || normalizar(p.nombreParametro) || `parametro-${indice}`;
+    const anterior = mapa.get(clave);
+    if (anterior && !referenciaDe(p) && referenciaDe(anterior)) {
+      p.rangoReferencia = referenciaDe(anterior);
+    }
+    mapa.set(clave, p);
+  });
+
+  return [...mapa.values()];
+}
+
+function resultadoGeneral(resultado, analisis, configurados) {
+  const p = normalizarParametro({
+    parametroId: primero(resultado.parametroId, resultado.idParametro) || "resultado-general",
+    nombreParametro: primero(
+      resultado.nombreParametro, resultado.analisisNombre,
+      resultado.nombreAnalisis, analisis?.nombre
+    ) || "Resultado general",
+    valor: primero(
+      resultado.valorResultado, resultado.valor,
+      resultado.resultado, resultado.valorObtenido
+    ),
+    unidad: resultado.unidad,
+    rangoReferencia: referenciaDe(resultado, resultado.analisis),
+    observacion: primero(resultado.observacion, resultado.observaciones),
+  });
+
+  if (referenciaDe(p)) return p;
+
+  const configurado = buscarParametro(p, configurados);
+  if (configurado) return completarReferencia(p, configurado);
+
+  if (analisis && referenciaDe(analisis) &&
+      unidadesCompatibles(p.unidad, analisis.unidad)) {
+    return completarReferencia(p, analisis);
   }
 
-  // 1. Consultar resultados del laboratorio.
+  // No atribuir al resultado general el intervalo de
+  // un parámetro diferente.
+  const referencias = configurados
+    .filter(c => c.activo !== false)
+    .map(c => {
+      const ref = referenciaDe(c);
+      const nombre = primero(c.nombre, c.nombreParametro);
+      if (!ref || !nombre) return "";
+      return `${nombre}: ${ref}${tieneValor(c.unidad) ? ` ${c.unidad}` : ""}`;
+    })
+    .filter(Boolean);
 
-  const snapshot = await leerConDiagnostico(
-    "resultados (por laboratorio)",
-    () =>
-      getDocs(
-        query(
-          collection(db, "resultados"),
-          where(
-            "laboratorioId",
-            "==",
-            idLaboratorio
-          )
-        )
-      )
+  return {
+    ...p,
+    rangoReferencia: referencias.length
+      ? referencias.join("; ")
+      : "No registrada",
+  };
+}
+
+export async function obtenerLaboratorioInforme(laboratorioId) {
+  const id = texto(laboratorioId);
+  if (!id) return null;
+  return leerDocumento("laboratorios", id, id);
+}
+
+export async function listarInformesFinalizados(laboratorioId) {
+  const idLab = texto(laboratorioId);
+  if (!idLab) throw new Error("No se identificó el laboratorio.");
+
+  const snap = await getDocs(
+    query(collection(db, "resultados"), where("laboratorioId", "==", idLab))
   );
+  const resultados = snap.docs
+    .map(d => ({ ...d.data(), id: d.id }))
+    .filter(finalizado);
 
-  // 2. Filtrar únicamente los finalizados.
+  if (!resultados.length) return [];
 
-  const resultados = snapshot.docs
-    .map((documento) => ({
-      id: documento.id,
-      ...documento.data(),
-    }))
-    .filter(estaFinalizado);
+  let catalogo = [];
+  try {
+    catalogo = await leerCatalogo(idLab);
+  } catch (e) {
+    console.warn("No se pudo leer el catálogo:", e?.message);
+  }
 
-  // 3. Cargar parámetros y obtener nombre del análisis.
+  const cache = new Map();
+  const cargarParametros = analisis => {
+    if (!analisis?.id) return Promise.resolve([]);
+    if (!cache.has(analisis.id)) {
+      cache.set(analisis.id, parametrosConfigurados(analisis, idLab));
+    }
+    return cache.get(analisis.id);
+  };
 
-  const completos = await Promise.all(
-    resultados.map(async (resultado) => {
-      const valores = await obtenerValores(
-        resultado.id
-      );
+  const completos = await Promise.all(resultados.map(async resultado => {
+    let analisis = buscarAnalisis(resultado, catalogo);
+    const analisisId = primero(
+      resultado.analisisId, resultado.idAnalisis,
+      resultado.analisis?.analisisId, resultado.analisis?.id
+    );
 
-      // Si el resultado ya tiene el nombre,
-      // no es necesario consultar nuevamente
-      // el documento de la colección analisis.
-
-      let analisisNombre =
-        limpiarTexto(resultado.analisisNombre) ||
-        limpiarTexto(resultado.nombreAnalisis) ||
-        limpiarTexto(
-          resultado.analisis?.nombre
-        );
-
-      // Consultar el análisis solamente cuando
-      // su nombre no está guardado en el resultado.
-
-      if (
-        !analisisNombre &&
-        limpiarTexto(resultado.analisisId)
-      ) {
-        const analisis = await obtenerDocumento(
-          "analisis",
-          resultado.analisisId,
-          idLaboratorio
-        );
-
-        analisisNombre =
-          limpiarTexto(analisis?.nombre) ||
-          limpiarTexto(
-            analisis?.nombreAnalisis
-          );
+    if (!analisis && analisisId) {
+      try {
+        analisis = await leerDocumento("analisis", analisisId, idLab);
+      } catch (e) {
+        console.warn("No se pudo leer el análisis:", e?.message);
       }
+    }
+    if (analisis && texto(analisis.laboratorioId) !== idLab) {
+      analisis = null;
+    }
+
+    const analisisNombre = primero(
+      resultado.analisisNombre, resultado.nombreAnalisis,
+      resultado.analisis?.nombre, analisis?.nombre, analisis?.nombreAnalisis
+    ) || "Análisis no identificado";
+
+    const [configurados, valores] = await Promise.all([
+      cargarParametros(analisis),
+      valoresDelResultado(resultado),
+    ]);
+
+    const parametros = valores.length
+      ? valores.map(p => completarReferencia(p, buscarParametro(p, configurados)))
+      : [resultadoGeneral({ ...resultado, analisisNombre }, analisis, configurados)];
+
+    return { ...resultado, analisisNombre, parametros };
+  }));
+
+  const grupos = new Map();
+  completos.forEach(r => {
+    const ordenId = texto(r.ordenId);
+    if (!ordenId) return;
+    if (!grupos.has(ordenId)) grupos.set(ordenId, []);
+    grupos.get(ordenId).push(r);
+  });
+
+  const informes = await Promise.all(
+    [...grupos.entries()].map(async ([ordenId, lista]) => {
+      const primeroResultado = lista[0];
+      const [paciente, orden] = await Promise.all([
+        leerDocumento("pacientes", primeroResultado.pacienteId, idLab),
+        leerDocumento("ordenes", ordenId, idLab),
+      ]);
 
       return {
-        ...resultado,
-
-        analisisNombre:
-          analisisNombre ||
-          "Análisis no identificado",
-
-        parametros:
-          valores.length > 0
-            ? valores
-            : [parametroGeneral(resultado)],
+        ordenId,
+        pacienteId: texto(primeroResultado.pacienteId),
+        paciente,
+        orden,
+        resultados: lista,
+        fechaValidacion: Math.max(
+          0, ...lista.map(r => fechaMS(r.fechaValidacion))
+        ),
       };
     })
   );
 
-  // 4. Agrupar los resultados por orden.
-
-  const grupos = new Map();
-
-  completos.forEach((resultado) => {
-    const ordenId =
-      limpiarTexto(resultado.ordenId);
-
-    if (!ordenId) {
-      return;
-    }
-
-    if (!grupos.has(ordenId)) {
-      grupos.set(ordenId, []);
-    }
-
-    grupos.get(ordenId).push(resultado);
-  });
-
-  // 5. Obtener información de pacientes y órdenes.
-
-  const informes = await Promise.all(
-    Array.from(grupos.entries()).map(
-      async ([ordenId, listaResultados]) => {
-        const primero = listaResultados[0];
-
-        const [paciente, orden] =
-          await Promise.all([
-            obtenerDocumento(
-              "pacientes",
-              primero.pacienteId,
-              idLaboratorio
-            ),
-
-            obtenerDocumento(
-              "ordenes",
-              ordenId,
-              idLaboratorio
-            ),
-          ]);
-
-        const fechaValidacion = Math.max(
-          0,
-          ...listaResultados.map(
-            (resultado) =>
-              fechaMilisegundos(
-                resultado.fechaValidacion
-              )
-          )
-        );
-
-        return {
-          ordenId,
-
-          pacienteId:
-            limpiarTexto(
-              primero.pacienteId
-            ),
-
-          paciente,
-          orden,
-          resultados: listaResultados,
-          fechaValidacion,
-        };
-      }
-    )
-  );
-
-  // 6. Ordenar informes por fecha de validación.
-
-  informes.sort(
-    (a, b) =>
-      b.fechaValidacion -
-      a.fechaValidacion
-  );
-
-  return informes;
+  return informes.sort((a, b) => b.fechaValidacion - a.fechaValidacion);
 }
